@@ -1630,4 +1630,5 @@
   <plurals name="project_conversation_count">
     <item quantity="other">%1$d 条对话</item>
   </plurals>
+  <string name="chat_task_interrupted">任务被系统中断，进度已保留。点击继续——若发送、编辑或界面操作已执行，请先确认当前状态。</string>
 </resources>

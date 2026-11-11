@@ -39,6 +39,7 @@ internal fun AgentHomeScreen(
     topInset: Dp = 0.dp,
     emptyContent: (@Composable (Modifier) -> Unit)? = null,
     inputPlaceholderOverride: String? = null,
+    resumableInterrupted: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     // key 内保持完整分支，避免提前返回遗留无法转换为 DEX 的编译器标记。
@@ -108,6 +109,8 @@ internal fun AgentHomeScreen(
                     historyLoadState = historyLoadState,
                     onLoadEarlierMessages = { onAction(AgentHomeAction.LoadEarlierMessages) },
                     onHistoryViewportChanged = { onAction(AgentHomeAction.HistoryViewportChanged(it)) },
+                    resumableInterrupted = resumableInterrupted,
+                    onResumeInterrupted = { onAction(AgentHomeAction.ResumeInterruptedRun) },
                     isDrawerOpen = isDrawerOpen,
                     emptyContent = emptyContent,
                     inputPlaceholderOverride = inputPlaceholderOverride,
