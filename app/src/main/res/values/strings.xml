@@ -1656,6 +1656,7 @@
     <item quantity="one">%1$d chat</item>
     <item quantity="other">%1$d chats</item>
   </plurals>
+  <string name="attachment_camera_unavailable">No camera app available on this device</string>
   <string name="chat_task_interrupted">The task was interrupted by the system. Progress is kept. Tap to resume — if sending, editing or GUI actions were already involved, check the current state first.</string>
   <string name="memory_search_label">Search memory</string>
   <string name="memory_search_hits">%1$d matches · %2$d lines</string>
