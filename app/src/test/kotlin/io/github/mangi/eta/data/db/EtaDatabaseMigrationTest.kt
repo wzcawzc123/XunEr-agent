@@ -67,6 +67,8 @@ class EtaDatabaseMigrationTest {
                 EtaDatabase.MIGRATION_30_31,
                 // 23 → 当前版本：幂等收敛器（上游 26/36 新增的表列也在其中补齐）
                 EtaDatabase.MIGRATION_23_34,
+                // 23 → 当前版本（35）：幂等收敛器（上游 26 的列也在其中补齐）
+                EtaDatabase.MIGRATION_23_36,
             )
             .build()
         try {
