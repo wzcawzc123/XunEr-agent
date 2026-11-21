@@ -190,9 +190,9 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         setKeepScreenOn(false)
         runs.all().forEach { run ->
             run.releaseIncoming()
-            // 系统回收导致的中断：用可识别标记而非普通文案，
-            // 恢复层据此区分「被系统杀掉」与「真的跑失败」，前者才给续跑入口。
-            run.session.cancel(AgentRuntimeWire.SYSTEM_INTERRUPTED)
+            run.session.cancel(
+                AppStrings.get(R.string.runtime_err_service_stopped, "Agent Runtime 服务已停止")
+            )
         }
         // 暂停只由本服务发起，而操作权协调器是进程级的：遗留的暂停会让 Eta MCP 服务的屏幕操作一直等待
         guiControl.resumeForUser()
