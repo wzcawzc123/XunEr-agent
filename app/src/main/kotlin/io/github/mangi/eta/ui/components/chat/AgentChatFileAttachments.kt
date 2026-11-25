@@ -315,6 +315,7 @@ internal fun AgentAttachmentPickerButton(
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
         val optionIcons = listOf(
             rememberSymbolVector(MiuixIcons.Symbol.Image),
+            rememberSymbolVector(MiuixIcons.Symbol.Image),
             rememberSymbolVector(MiuixIcons.Symbol.File),
             rememberSymbolVector(MiuixIcons.Symbol.Folder),
             rememberSymbolVector(MiuixIcons.Symbol.Edit),
