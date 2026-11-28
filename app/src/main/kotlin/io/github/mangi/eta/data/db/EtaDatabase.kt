@@ -51,7 +51,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
          * 必须高于所有已发布血统：旧 fork ≤29、4.2.0=31、4.3.x=32、5.0.x=33、5.1.x=34、上游 3.4.4=27。
          * 同一号码在不同血统含义不同，且上游会抢占号码（3.4.2 占了 24/25、3.4.3 占了 26、3.4.4 占了 27）。
          */
-        internal const val SCHEMA_VERSION = 36
+        internal const val SCHEMA_VERSION = 37
 
         @Volatile
         private var instance: EtaDatabase? = null
@@ -298,23 +298,27 @@ internal abstract class EtaDatabase : RoomDatabase() {
                     "ON scheduled_task_runs (status)"
             )
             addColumnIfMissing("scheduled_tasks", "show_running_notification", "INTEGER NOT NULL DEFAULT 0")
+            // 上游 31 新增：模型回复的结构化参考来源列表。
+            addColumnIfMissing("conversation_messages", "sources_json", "TEXT NOT NULL DEFAULT '[]'")
         }
 
         internal fun upgradeSchemaToLatest(from: Int): Migration =
             Migration(from, SCHEMA_VERSION) { database -> database.convergeToCurrentSchema() }
 
-        internal val MIGRATION_23_36 = upgradeSchemaToLatest(23)
-        internal val MIGRATION_24_36 = upgradeSchemaToLatest(24)
-        internal val MIGRATION_25_36 = upgradeSchemaToLatest(25)
-        internal val MIGRATION_26_36 = upgradeSchemaToLatest(26)
-        internal val MIGRATION_27_36 = upgradeSchemaToLatest(27)
-        internal val MIGRATION_28_36 = upgradeSchemaToLatest(28)
-        internal val MIGRATION_29_36 = upgradeSchemaToLatest(29)
-        internal val MIGRATION_30_36 = upgradeSchemaToLatest(30)
-        internal val MIGRATION_31_36 = upgradeSchemaToLatest(31)
-        internal val MIGRATION_32_36 = upgradeSchemaToLatest(32)
-        internal val MIGRATION_33_36 = upgradeSchemaToLatest(33)
-        internal val MIGRATION_34_36 = upgradeSchemaToLatest(34)
+        internal val MIGRATION_23_37 = upgradeSchemaToLatest(23)
+        internal val MIGRATION_24_37 = upgradeSchemaToLatest(24)
+        internal val MIGRATION_25_37 = upgradeSchemaToLatest(25)
+        internal val MIGRATION_26_37 = upgradeSchemaToLatest(26)
+        internal val MIGRATION_27_37 = upgradeSchemaToLatest(27)
+        internal val MIGRATION_28_37 = upgradeSchemaToLatest(28)
+        internal val MIGRATION_29_37 = upgradeSchemaToLatest(29)
+        internal val MIGRATION_30_37 = upgradeSchemaToLatest(30)
+        internal val MIGRATION_31_37 = upgradeSchemaToLatest(31)
+        internal val MIGRATION_32_37 = upgradeSchemaToLatest(32)
+        internal val MIGRATION_33_37 = upgradeSchemaToLatest(33)
+        internal val MIGRATION_34_37 = upgradeSchemaToLatest(34)
+        internal val MIGRATION_35_37 = upgradeSchemaToLatest(35)
+        internal val MIGRATION_36_37 = upgradeSchemaToLatest(36)
 
         /**
          * 全部迁移（单一来源）。
@@ -324,7 +328,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
          * 而这种问题在开发期完全看不出来（新装用户的库版本永远是最新的）。
          *
          * 上游 6..26 的链保留（上游老设备的常规升级路径）；
-         * 23..33 各有一条直达 34 的收敛器（三条血统都在此收敛）。
+         * 23..36 各有一条直达当前版本的收敛器（三条血统都在此收敛）。
          */
         internal val MIGRATIONS: Array<Migration> by lazy {
             arrayOf(
@@ -333,10 +337,10 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
                 MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
                 MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
-                MIGRATION_23_36, MIGRATION_24_36, MIGRATION_25_36, MIGRATION_26_36,
-                MIGRATION_27_36, MIGRATION_28_36, MIGRATION_29_36, MIGRATION_30_36,
-                MIGRATION_31_36, MIGRATION_32_36, MIGRATION_33_36, MIGRATION_34_36,
-                MIGRATION_35_36,
+                MIGRATION_23_37, MIGRATION_24_37, MIGRATION_25_37, MIGRATION_26_37,
+                MIGRATION_27_37, MIGRATION_28_37, MIGRATION_29_37, MIGRATION_30_37,
+                MIGRATION_31_37, MIGRATION_32_37, MIGRATION_33_37, MIGRATION_34_37,
+                MIGRATION_35_37, MIGRATION_36_37,
             )
         }
 
@@ -446,7 +450,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
             database.execSQL("ALTER TABLE provider_models ADD COLUMN reasoning_field TEXT")
         }
 
-        internal val MIGRATION_35_36 = Migration(35, 36) { database ->
+        internal val MIGRATION_35_37 = Migration(35, 36) { database ->
             database.execSQL(
                 "CREATE TABLE IF NOT EXISTS subagent_sessions (" +
                     "id TEXT NOT NULL, " +

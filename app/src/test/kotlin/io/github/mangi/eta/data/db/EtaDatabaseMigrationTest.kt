@@ -38,39 +38,17 @@ class EtaDatabaseMigrationTest {
             )
         }
 
+        // 迁移集合直接复用生产定义，只把 16→17 换成带 MCP 数据的版本：
+        // 手抄一份列表的话，每加一个 schema 版本就得记得同步，漏一段 Room 就找不到路径。
+        val migrations = EtaDatabase.MIGRATIONS.map { migration ->
+            if (migration.startVersion == 16 && migration.endVersion == 17) {
+                migration16To17WithMcpData
+            } else {
+                migration
+            }
+        }
         val database = Room.databaseBuilder(context, EtaDatabase::class.java, databaseName)
-            .addMigrations(
-                EtaDatabase.MIGRATION_6_7,
-                EtaDatabase.MIGRATION_7_8,
-                EtaDatabase.MIGRATION_8_9,
-                EtaDatabase.MIGRATION_9_10,
-                EtaDatabase.MIGRATION_10_11,
-                EtaDatabase.MIGRATION_11_12,
-                EtaDatabase.MIGRATION_12_13,
-                EtaDatabase.MIGRATION_13_14,
-                EtaDatabase.MIGRATION_14_15,
-                EtaDatabase.MIGRATION_15_16,
-                migration16To17WithMcpData,
-                EtaDatabase.MIGRATION_17_18,
-                EtaDatabase.MIGRATION_18_19,
-                EtaDatabase.MIGRATION_19_20,
-                EtaDatabase.MIGRATION_20_21,
-                EtaDatabase.MIGRATION_21_22,
-                EtaDatabase.MIGRATION_22_23,
-                EtaDatabase.MIGRATION_23_24,
-                EtaDatabase.MIGRATION_24_25,
-                EtaDatabase.MIGRATION_25_26,
-                EtaDatabase.MIGRATION_26_27,
-                EtaDatabase.MIGRATION_27_28,
-                EtaDatabase.MIGRATION_28_29,
-                EtaDatabase.MIGRATION_29_30,
-                EtaDatabase.MIGRATION_30_31,
-                // 23 → 当前版本：幂等收敛器（上游 26/36 新增的表列也在其中补齐）
-                EtaDatabase.MIGRATION_23_34,
-                // 23 → 当前版本（35）：幂等收敛器（上游 26 的列也在其中补齐）
-                // 23 → 当前版本（36）：幂等收敛器（上游 26 的列也在其中补齐）
-                EtaDatabase.MIGRATION_23_36,
-            )
+            .addMigrations(*migrations.toTypedArray())
             .build()
         try {
             val result = runBlocking(Dispatchers.IO) {
