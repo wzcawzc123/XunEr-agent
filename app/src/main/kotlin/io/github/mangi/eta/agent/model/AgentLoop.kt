@@ -27,6 +27,7 @@ import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
+import io.github.mangi.eta.core.AndroidAgentLogger
 
 /**
  * 单次 Agent run 的纯编排循环。
@@ -398,10 +399,17 @@ internal class AgentLoop(
                 outcomes.forEach { outcome ->
                     collectLocalWebSources(outcome)
                     // L0 入口压缩：结果在进历史前就瘦身，不改写已有消息 → 前缀缓存零影响。
-                    val compacted = outcome.result.copy(
-                        content = AgentToolOutputCompactor.compact(outcome.result.content),
+                    // 埋点：压缩发生时记录前后长度。没有它就无法证明这个功能实际触发过、省了多少。
+                    val raw = outcome.result.content
+                    val compacted = AgentToolOutputCompactor.compact(raw)
+                    if (compacted.length != raw.length) {
+                        AndroidAgentLogger.info(
+                            "l0_compact tool=${outcome.call.name} ${raw.length}->${compacted.length}",
+                        )
+                    }
+                    appendMessage(
+                        AgentMessage.toolResult(outcome.call, outcome.result.copy(content = compacted)),
                     )
-                    appendMessage(AgentMessage.toolResult(outcome.call, compacted))
                 }
                 publishTranscript()
                 appendToolImages(round, outcomes)
