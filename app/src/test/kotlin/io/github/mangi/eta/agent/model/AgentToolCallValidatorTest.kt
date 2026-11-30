@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import org.json.JSONArray
 import org.json.JSONObject
@@ -396,6 +397,59 @@ class AgentToolCallValidatorTest {
         )
         assertNotNull("空路径应在能力目录层被拦：$message", message)
         assertTrue("错误须指向 path：$message", message!!.contains("path"))
+    }
+
+    @Test
+    fun xmlResidueInContentFieldIsNotBlocked() {
+        // 用户让模型写 XML/HTML 模板、MCP 配置样例是正常需求：
+        // content 里出现参数标签不代表这次调用被写成了 XML 粘包形态。
+        val validator = AgentToolCallValidator(
+            JSONArray().also { AgentFileToolCatalog.appendTo(it) },
+        )
+        val message = validator.validate(
+            AgentModelClient.ToolCall(
+                id = "call-1",
+                name = "write_file",
+                argumentsJson = """{"path":"/sdcard/template.xml","content":"<parameter name='x'>value"}""",
+            ),
+        )
+        assertNull("content 里的 XML 模板不应被拦：$message", message)
+    }
+
+    @Test
+    fun xmlResidueInCommandFieldIsStillBlocked() {
+        // 反例守住安全边界：command 里的粘包残渣会被原样交给 shell，必须继续拦。
+        val validator = AgentToolCallValidator(
+            JSONArray().also { AgentTerminalToolCatalog.appendTo(it) },
+        )
+        val message = validator.validate(
+            AgentModelClient.ToolCall(
+                id = "call-1",
+                name = "terminal",
+                argumentsJson = """{"command":"exec><parameter = command>ls -la"}""",
+            ),
+        )
+        assertNotNull("command 里的粘包残渣仍须拦截", message)
+        assertTrue("应点明 XML 残留：$message", message.orEmpty().contains("XML 标签残留"))
+    }
+
+    @Test
+    fun extraFieldGuidanceListsAllowedFieldsAndNamesSiblingTool() {
+        // 2026-11 真机：弱模型把 terminal_job 的 description 传给 terminal_daemon，
+        // 原报错只说「不允许额外字段」，模型只能瞎猜重试。
+        val validator = AgentToolCallValidator(
+            JSONArray().also { AgentTerminalToolCatalog.appendTo(it) },
+        )
+        val message = validator.validate(
+            AgentModelClient.ToolCall(
+                id = "call-1",
+                name = "terminal_daemon",
+                argumentsJson = """{"action":"start","command":"echo hi","description":"后台任务"}""",
+            ),
+        )
+        assertNotNull("多余字段必须被拒绝", message)
+        assertTrue("应列出合法字段：$message", message.orEmpty().contains("terminal_daemon 接受的字段"))
+        assertTrue("应点破串台：$message", message.orEmpty().contains("terminal_job"))
     }
 
     private fun validator(parameters: JSONObject): AgentToolCallValidator =

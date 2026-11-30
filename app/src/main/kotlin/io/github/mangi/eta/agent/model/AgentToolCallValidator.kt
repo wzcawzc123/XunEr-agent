@@ -55,8 +55,33 @@ internal class AgentToolCallValidator(tools: JSONArray) {
             root = toolSchema.root,
             path = "arguments",
             depth = 0,
-        )
+        )?.let { error -> enhanceFieldGuidance(call.name, error, toolSchema.parameters) }
     }
+
+    /**
+     * 「不允许额外字段」只说了不许，没说允许什么——弱模型拿到只能瞎猜重试。
+     * 这里补上该工具的合法字段；若这个字段其实属于兄弟工具（典型如把
+     * `terminal_job` 的 description 传给 `terminal_daemon`），直接点破串台。
+     */
+    private fun enhanceFieldGuidance(toolName: String, error: String, schema: JSONObject): String {
+        val key = EXTRA_FIELD_REGEX.find(error)?.groupValues?.getOrNull(1) ?: return error
+        val allowed = schema.optJSONObject("properties")
+            ?.keys()?.asSequence()?.toList()
+            .orEmpty()
+        if (allowed.isEmpty()) return error
+        val sibling = SIBLING_TOOL_FIELDS[key]?.takeIf { it != toolName }
+            ?.let { "；「$key」是 $it 的字段，你调的是 $toolName" }
+            .orEmpty()
+        return "$error。$toolName 接受的字段：${allowed.joinToString()}$sibling"
+    }
+
+    private val EXTRA_FIELD_REGEX = Regex("""不允许额外字段 (\S+)$""")
+
+    /** 跨工具最容易串台的字段 → 它真正属于哪个工具（只列判定明确的，避免误报）。 */
+    private val SIBLING_TOOL_FIELDS = mapOf(
+        "description" to "terminal_job",
+        "task_id" to "terminal_daemon",
+    )
 
     /**
      * 只对 schema 已声明的工具做完整约束校验；未声明的名字返回 null，
@@ -96,10 +121,28 @@ internal class AgentToolCallValidator(tools: JSONArray) {
         return REDACTED_MARKERS.all { value.has(it) }
     }
 
+    /**
+     * 内容型字段不参与残渣检测。
+     *
+     * 用户让模型写 XML/HTML 模板、MCP 配置样例是正常需求，这些字段里出现
+     * `<parameter>` 不代表调用被写成了 XML 形态，一刀切会把正常请求误拦。
+     * `command`/`path`/`query` 等执行入口保持严格——残渣落进去会被原样执行。
+     */
+    private val contentFields = setOf(
+        "content", "append", "old_text", "new_text", "text", "prompt", "body", "template",
+    )
+
     /** 递归检出参数值里的 XML 粘包残渣；返回命中的字段路径与标记。 */
     private fun findXmlResidue(value: Any?, path: String = ""): Pair<String, String>? = when (value) {
-        is String -> xmlResidueMarkers.firstOrNull { marker -> value.contains(marker) }
-            ?.let { marker -> path to marker }
+        is String -> {
+            val field = path.substringAfterLast('.').substringBefore('[')
+            if (field in contentFields) {
+                null
+            } else {
+                xmlResidueMarkers.firstOrNull { marker -> value.contains(marker) }
+                    ?.let { marker -> path to marker }
+            }
+        }
         is JSONObject -> value.keys().asSequence().mapNotNull { key ->
             findXmlResidue(value.opt(key), if (path.isEmpty()) key else "$path.$key")
         }.firstOrNull()
