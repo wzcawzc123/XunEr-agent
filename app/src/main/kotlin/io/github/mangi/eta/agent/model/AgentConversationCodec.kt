@@ -360,6 +360,107 @@ internal object AgentConversationCodec {
         )
 
     /** 防止生图工具调用误传内联 data URL 或原始本地文件路径落入持久 transcript。 */
+    /**
+     * 发给模型前把历史里的旧脱敏占位统一改写为 [REDACTED_ARGUMENTS_PLACEHOLDER]。
+     *
+     * 旧版本把脱敏参数写成 {"redacted":true} 合法 JSON 并随历史注入 prompt，
+     * 弱模型会照抄该形状生成重放（上游 Issue #323）；这里在出口兜住所有旧形态，
+     * 使脱敏占位永远不可能以参数格式出现在模型可见的请求里——旧会话 checkpoint 无需迁移。
+     */
+    private fun normalizeRedactedToolCalls(value: Any?): Any? {
+        val calls = value as? JSONArray ?: return value
+        for (index in 0 until calls.length()) {
+            val call = calls.optJSONObject(index) ?: continue
+            val function = call.optJSONObject("function") ?: continue
+            if (isRedactedArgumentsValue(function.opt("arguments"))) {
+                // 直接摘掉 arguments 键而不是换成占位文本：真机实测模型会连占位文本一起
+                // 当模板复制（生成 {"arguments":"[敏感参数未写入持久会话]"}）——任何键值对
+                // 都可能被模仿，只有「无参数记录」不会。
+                function.remove("arguments")
+            }
+        }
+        return calls
+    }
+
+    /** 占位判定：新纯文本占位 + 旧 JSON 占位三变体（{_redacted…} / {"redacted":任意值} / {_note,_fields}）。 */
+    internal fun isRedactedArgumentsValue(value: Any?): Boolean {
+        if (value is String && value == REDACTED_ARGUMENTS_PLACEHOLDER) return true
+        return isLegacyRedactedArguments(value)
+    }
+
+    /** 旧占位形态判定：{_redacted…} / {"redacted":任意值} / {_note,_fields} 组合；新占位是纯文本不是 JSON，天然不命中。 */
+    private fun isLegacyRedactedArguments(value: Any?): Boolean = when (value) {
+        is JSONObject ->
+            value.has("_redacted") ||
+                (value.has("redacted") && value.length() == 1) ||
+                (value.has("_note") && value.has("_fields"))
+        is String -> {
+            val parsed = runCatching { JSONObject(value) }.getOrNull()
+            parsed != null && isLegacyRedactedArguments(parsed)
+        }
+        else -> false
+    }
+
+    /**
+     * 从模型可见历史中成对摘除敏感工具调用（工具骨架 + 结果）。
+     *
+     * 只把参数换成占位不够：真机实测（2026-12-01）模型会连占位文本一起当参数模板复制
+     * （生成 {"arguments":"[敏感参数未写入持久会话]"}），记忆写入再次失败。
+     * 占位对隐私足够，对「防模仿」不够——必须让敏感工具的名字与参数在跨回合历史里完全不出现。
+     * 当前回合内模型仍能看到原始调用（脱敏只影响持久化），「仅供当前回合使用」的语义由此成立。
+     */
+    fun pruneSensitiveToolCalls(
+        history: List<AgentModelClient.ConversationMessage>,
+    ): List<AgentModelClient.ConversationMessage> {
+        val removedCallIds = mutableSetOf<String>()
+        val kept = ArrayList<AgentModelClient.ConversationMessage>(history.size)
+        for (message in history) {
+            val toolCallsJson = message.toolCallsJson
+            if (message.role == "assistant" && toolCallsJson.isNotBlank()) {
+                val calls = runCatching { JSONArray(toolCallsJson) }.getOrNull()
+                if (calls != null) {
+                    val keptCalls = JSONArray()
+                    var removedAny = false
+                    for (index in 0 until calls.length()) {
+                        val call = calls.optJSONObject(index) ?: continue
+                        val function = call.optJSONObject("function")
+                        val name = function?.optString("name").orEmpty()
+                        // 双重判定：名单内工具（含 mcp_*）+ 已脱敏的 arguments 占位。
+                        // 后者兜住动态敏感工具（如 set_device_state：执行路径标 ToolResult(sensitive=true)
+                        // 但不在 AgentSensitiveToolPolicy 名单）——transcript 已脱敏，仅按名字判会残留骨架。
+                        val arguments = function?.opt("arguments")
+                        if (AgentSensitiveToolPolicy.isSensitive(name) || isRedactedArgumentsValue(arguments)) {
+                            removedAny = true
+                            call.optString("id").takeIf { it.isNotBlank() }?.let(removedCallIds::add)
+                        } else {
+                            keptCalls.put(call)
+                        }
+                    }
+                    if (removedAny) {
+                        if (keptCalls.length() == 0 && message.content.isBlank() && message.contentJson.isBlank()) {
+                            continue
+                        }
+                        kept += message.copy(toolCallsJson = if (keptCalls.length() == 0) "" else keptCalls.toString())
+                        continue
+                    }
+                }
+            }
+            if (message.role == "tool" && message.toolCallId in removedCallIds) {
+                val code = rejectedErrorCode(message.content)
+                if (code != null) {
+                    kept += message.copy(
+                        role = "assistant",
+                        content = "[工具调用被拒：$code，请重新生成完整参数后重试]",
+                        toolCallId = "",
+                    )
+                }
+                continue
+            }
+            kept += message
+        }
+        return kept
+    }
+
     private fun sanitizeToolCallsJson(raw: String): String {
         if (raw.isBlank() || !raw.contains("generate_image")) return raw
         val array = runCatching { JSONArray(raw) }.getOrNull() ?: return raw

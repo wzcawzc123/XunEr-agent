@@ -12,6 +12,89 @@ import org.junit.Test
 
 class AgentConversationCodecTest {
     @Test
+    fun sensitiveToolCallsArePrunedFromModelVisibleHistory() {
+        // 真机实测（2026-12-01）：只把参数换成占位不够，模型会连占位文本当模板复制
+        // （生成 {"arguments":"[敏感参数未写入持久会话]"}）。敏感调用必须整条从历史摘除。
+        val user = AgentConversationCodec.durableMessage(
+            JSONObject().put("role", "user").put("content", "更新记忆")
+        )
+        val assistant = AgentConversationCodec.durableMessage(
+            JSONObject()
+                .put("role", "assistant")
+                .put("content", "好，我来更新。")
+                .put(
+                    "tool_calls",
+                    JSONArray()
+                        .put(
+                            JSONObject().put("id", "call-sensitive").put("type", "function")
+                                .put(
+                                    "function",
+                                    JSONObject().put("name", "memory_write")
+                                        .put("arguments", AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER),
+                                )
+                        )
+                        .put(
+                            JSONObject().put("id", "call-open").put("type", "function")
+                                .put(
+                                    "function",
+                                    JSONObject().put("name", "web_search")
+                                        .put("arguments", """{"query":"x"}"""),
+                                )
+                        )
+                )
+        )
+        val sensitiveResult = AgentConversationCodec.durableMessage(
+            JSONObject().put("role", "tool").put("tool_call_id", "call-sensitive")
+                .put("content", "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]")
+        )
+        val openResult = AgentConversationCodec.durableMessage(
+            JSONObject().put("role", "tool").put("tool_call_id", "call-open").put("content", "结果")
+        )
+
+        val pruned = AgentConversationCodec.pruneSensitiveToolCalls(
+            listOf(user, assistant, sensitiveResult, openResult)
+        )
+
+        assertEquals("user + assistant + 非敏感结果", 3, pruned.size)
+        val keptAssistant = pruned.first { it.role == "assistant" }
+        val keptCalls = JSONArray(keptAssistant.toolCallsJson)
+        assertEquals("只剩非敏感调用", 1, keptCalls.length())
+        assertEquals("web_search", keptCalls.getJSONObject(0).getJSONObject("function").getString("name"))
+        assertEquals("content 保留", "好，我来更新。", keptAssistant.content)
+        assertFalse("敏感结果被摘除", pruned.any { it.toolCallId == "call-sensitive" })
+        assertTrue("非敏感结果保留", pruned.any { it.toolCallId == "call-open" })
+    }
+
+    @Test
+    fun purelySensitiveAssistantMessageIsDroppedEntirely() {
+        // assistant 只有敏感调用、没有正文：整条消息丢掉，模型历史里不留任何痕迹。
+        val callOnly = AgentConversationCodec.durableMessage(
+            JSONObject()
+                .put("role", "assistant")
+                .put("content", JSONObject.NULL)
+                .put(
+                    "tool_calls",
+                    JSONArray().put(
+                        JSONObject().put("id", "call-1").put("type", "function")
+                            .put(
+                                "function",
+                                JSONObject().put("name", "memory_write")
+                                    .put("arguments", AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER),
+                            )
+                    )
+                )
+        )
+        val result = AgentConversationCodec.durableMessage(
+            JSONObject().put("role", "tool").put("tool_call_id", "call-1")
+                .put("content", "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]")
+        )
+
+        val pruned = AgentConversationCodec.pruneSensitiveToolCalls(listOf(callOnly, result))
+
+        assertTrue("敏感调用与其结果都应消失", pruned.isEmpty())
+    }
+
+    @Test
     fun redactedArgumentsPlaceholderIsPlainTextNotJson() {
         // 占位若长得像参数（旧形态 {"redacted":true} 是合法 JSON），弱模型会照抄成重放
         // （上游 Issue #323）；新占位必须是纯文本，让模型一眼识别为占位而非格式范例。
@@ -72,9 +155,8 @@ class AgentConversationCodecTest {
                 )
             val durable = AgentConversationCodec.durableMessage(assistant)
             val replayed = AgentConversationCodec.toJsonObject(durable)
-            val arguments = replayed.getJSONArray("tool_calls").getJSONObject(0)
-                .getJSONObject("function").getString("arguments")
-            assertEquals("旧占位 $legacy 必须被改写", AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER, arguments)
+            val function = replayed.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function")
+            assertFalse("旧占位 $legacy 的 arguments 必须被摘除", function.has("arguments"))
         }
     }
 

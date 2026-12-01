@@ -59,7 +59,7 @@ internal object AgentPromptBuilder {
                 extraSystemContext = extraSystemContext,
             ),
         )
-        history.forEach { item ->
+        AgentConversationCodec.pruneSensitiveToolCalls(history).forEach { item ->
             runCatching { AgentConversationCodec.toAgentMessage(item) }
                 .getOrNull()
                 ?.let(::add)
