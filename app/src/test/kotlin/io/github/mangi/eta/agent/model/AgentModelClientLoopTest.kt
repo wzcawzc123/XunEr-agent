@@ -537,6 +537,28 @@ class AgentModelClientLoopTest {
     }
 
     @Test
+    fun rejectedToolCallArgumentsAreRedactedInTranscript() {
+        // 被拒调用（TRUNCATED_TOOL_CALL）未执行拿不到动态敏感标记，参数必须保守脱敏：
+        // 否则原始参数穿透三道防线（脱敏→prune→压缩判定）永久留在模型可见历史。
+        val provider = ScriptedProvider(
+            assistant(
+                finishReason = "length",
+                toolCalls = listOf(toolCall("call-1", "set_device_state", """{"target":"location","enabled":true}""")),
+            ),
+            assistant(content = "已重新规划", finishReason = "stop"),
+        )
+        val result = AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "执行任务",
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult("unexpected") },
+            provider = provider,
+        )
+        val transcriptText = result.transcript.joinToString { it.toolCallsJson + it.content }
+        assertFalse("被拒调用的原始参数不得进入 transcript: $transcriptText", transcriptText.contains("location"))
+        assertTrue("被拒调用应被脱敏", transcriptText.contains("敏感参数未写入持久会话"))
+    }
+
+    @Test
     fun malformedAndDuplicateToolCallsReceiveStableTerminalResults() {
         val malformedCalls = JSONArray()
             .put(toolCall("duplicate", "get_current_context", "{}"))

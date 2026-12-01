@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.core.AndroidAgentLogger
+
 import android.content.Context
 import android.view.Display
 import io.github.mangi.eta.EtaApp
@@ -383,14 +385,22 @@ internal class AgentLocalTools(
             }
         }.getOrElse { throwable ->
             if (throwable is AgentRunCancelledException) throw throwable
+            val errorCode = when (throwable) {
+                is InvalidToolArgumentException, is JSONException -> "INVALID_ARGUMENT"
+                is DeviceControlUnavailableException -> "ACCESSIBILITY_UNAVAILABLE"
+                is ActiveDisplayUnavailableException -> "DISPLAY_UNAVAILABLE"
+                else -> "TOOL_ERROR"
+            }
+            if (errorCode == "INVALID_ARGUMENT") {
+                // 诊断（不记参数值）：参数解析/校验失败时记录元数据，定位参数在哪层丢失。
+                runCatching { AndroidAgentLogger.warn(
+                    "args_diag stage=execute_parse parse=fail tool=${toolCall.name} " +
+                        "argLen=${toolCall.argumentsJson.length} err=${throwable.javaClass.simpleName}",
+                ) }
+            }
             textResult(
                 errorResult(
-                    code = when (throwable) {
-                        is InvalidToolArgumentException, is JSONException -> "INVALID_ARGUMENT"
-                        is DeviceControlUnavailableException -> "ACCESSIBILITY_UNAVAILABLE"
-                        is ActiveDisplayUnavailableException -> "DISPLAY_UNAVAILABLE"
-                        else -> "TOOL_ERROR"
-                    },
+                    code = errorCode,
                     message = throwable.message ?: throwable.javaClass.simpleName,
                 ),
             )

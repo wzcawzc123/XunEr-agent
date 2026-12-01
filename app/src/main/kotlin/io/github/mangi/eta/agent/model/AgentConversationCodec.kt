@@ -282,7 +282,7 @@ internal object AgentConversationCodec {
     }
 
     /** 占位判定：新纯文本占位 + 旧 JSON 占位三变体（{_redacted…} / {"redacted":任意值} / {_note,_fields}）。 */
-    private fun isRedactedArgumentsValue(value: Any?): Boolean {
+    internal fun isRedactedArgumentsValue(value: Any?): Boolean {
         if (value is String && value == REDACTED_ARGUMENTS_PLACEHOLDER) return true
         return isLegacyRedactedArguments(value)
     }

@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
+import io.github.mangi.eta.core.AndroidAgentLogger
+
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
@@ -314,8 +316,13 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
                 "response.function_call_arguments.done" -> {
                     val call = toolCalls[event.optString("item_id")] ?: return@readProviderSse true
                     if (event.has("arguments")) {
-                        call.arguments.clear()
-                        call.arguments.append(event.optString("arguments"))
+                        val finalArguments = event.optString("arguments")
+                        // 终态为空白时保留已累计的增量：兼容端点终态 arguments 缺失/空串
+                        // 会把完整增量静默清空成 {}（上游 #352 参数丢失同类），仅非空终态覆盖。
+                        if (finalArguments.isNotBlank()) {
+                            call.arguments.clear()
+                            call.arguments.append(finalArguments)
+                        }
                     }
                 }
                 "response.output_item.done" -> {
@@ -329,8 +336,12 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
                             call.callId = item.optString("call_id").ifBlank { call.callId }
                             call.name = item.optString("name").ifBlank { call.name }
                             if (item.has("arguments")) {
-                                call.arguments.clear()
-                                call.arguments.append(item.optString("arguments"))
+                                val finalArguments = item.optString("arguments")
+                                // 同上：空白终态不覆盖增量，防静默清空。
+                                if (finalArguments.isNotBlank()) {
+                                    call.arguments.clear()
+                                    call.arguments.append(finalArguments)
+                                }
                             }
                             if (!call.ended) {
                                 call.ended = true
@@ -393,7 +404,23 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
             // 标准增量；不对非空终态做字段级拼补，也不把本地结果冒充为 opaque items。
             finalOutputFromStream(streamedText, streamedReasoning, toolCalls.values)
         } else {
-            extractFinalOutput(output)
+            val extracted = extractFinalOutput(output)
+            // 终态 item 的 arguments 空白时回退流式增量：兼容端点终态 arguments 缺失/空串
+            // 会把完整增量静默清空成 {}（上游 #352 参数丢失同类）；仅空白回退，非空终态优先。
+            val streamedArguments = toolCalls.mapValues { it.value.arguments.toString() }
+            extracted.copy(toolCalls = extracted.toolCalls.map { call ->
+                val fallback = streamedArguments[call.itemId].takeUnless { it.isNullOrBlank() }
+                if (call.arguments.isBlank() || call.arguments == "{}") {
+                    fallback?.let {
+                        runCatching { AndroidAgentLogger.warn(
+                            "args_diag stage=responses_final parse=fallback streamLen=${it.length} itemId=${call.itemId}",
+                        ) }
+                        call.copy(arguments = it)
+                    } ?: call
+                } else {
+                    call
+                }
+            })
         }
 
         fun reconcileFinalPart(part: FinalContentPart) {

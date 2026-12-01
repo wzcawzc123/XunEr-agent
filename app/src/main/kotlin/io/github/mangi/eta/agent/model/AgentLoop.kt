@@ -745,9 +745,12 @@ internal class AgentLoop(
                 .put("code", code)
                 .put("message", message)
                 .toString(),
-            sensitive = AgentSensitiveToolPolicy.isSensitive(toolCall.name),
+            // 被拒调用一律保守脱敏：未执行拿不到结果的动态敏感标记（如 set_device_state 的
+            // mobile_data/night_light 分支），仅按名单判会三连穿透（不脱敏落盘→prune 不命中→
+            // 压缩判定不命中），原始参数永久留在模型可见历史。错误码与 message 保留供排障。
+            sensitive = true,
         )
-        if (result.sensitive) sensitiveToolCallIds += toolCall.id
+        sensitiveToolCallIds += toolCall.id
         emitToolFinished(round, toolCall, result)
         return ToolOutcome(toolCall, result)
     }
