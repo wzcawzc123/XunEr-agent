@@ -72,7 +72,14 @@ internal class AgentToolCallValidator(tools: JSONArray) {
         val sibling = SIBLING_TOOL_FIELDS[key]?.takeIf { it != toolName }
             ?.let { "；「$key」是 $it 的字段，你调的是 $toolName" }
             .orEmpty()
-        return "$error。$toolName 接受的字段：${allowed.joinToString()}$sibling"
+        // 嵌套对象里的额外字段也会报到这里，而列出的合法字段只覆盖顶层——
+        // 点明层级，别让模型拿着顶层字段清单去嵌套对象里找 $key。
+        val scopeNote = if (error.startsWith("arguments 不允许额外字段")) {
+            ""
+        } else {
+            "（注意：以上是顶层字段，报错发生在嵌套对象内）"
+        }
+        return "$error。$toolName 接受的字段：${allowed.joinToString()}$sibling$scopeNote"
     }
 
     private val EXTRA_FIELD_REGEX = Regex("""不允许额外字段 (\S+)$""")
@@ -84,14 +91,15 @@ internal class AgentToolCallValidator(tools: JSONArray) {
     )
 
     /**
-     * 只对 schema 已声明的工具做完整约束校验；未声明的名字返回 null，
+     * 只对 schema 已声明的工具做完整约束校验；未声明的名字先给退役迁移指引
+     * （run_command→terminal 等，见 [retiredToolGuidance]），仍未命中返回 null，
      * 交给执行器的派发处理（legacy 兼容名如 input_text 系列仍可执行，未知名由派发报错）。
      *
      * 供 executor 层调用：目录约束（minLength、参数互斥、枚举）必须有运行时执行，
      * 否则空 path 这类旧病灶会漏到 shell 层才报错。
      */
     fun validateDeclared(call: AgentModelClient.ToolCall): String? {
-        if (schemasByName[call.name] == null) return null
+        if (schemasByName[call.name] == null) return retiredToolGuidance(call.name)
         return validate(call)
     }
 
@@ -110,7 +118,7 @@ internal class AgentToolCallValidator(tools: JSONArray) {
         return null
     }
 
-    /** 历史里敏感工具的参数会被脱敏成 {_redacted,_note,_fields}；模型原样重发时必须给出可执行引导。 */
+    /** 历史里敏感工具的参数会被脱敏成 {_redacted,_note,_fields} 或 {"redacted":true}；模型原样重发时必须给出可执行引导。 */
     fun isRedactedReplay(call: AgentModelClient.ToolCall): Boolean {
         val arguments = runCatching { JSONObject(call.argumentsJson.ifBlank { "{}" }) }.getOrNull() ?: return false
         return isRedactedPayload(arguments)
@@ -118,6 +126,8 @@ internal class AgentToolCallValidator(tools: JSONArray) {
 
     private fun isRedactedPayload(value: JSONObject): Boolean {
         if (value.has(REDACTED_KEY)) return true
+        // 生产脱敏（AgentConversationCodec）把整份参数替换成 {"redacted":true}。
+        if (value.optBoolean(REDACTED_BOOL_KEY, false)) return true
         return REDACTED_MARKERS.all { value.has(it) }
     }
 
@@ -663,6 +673,9 @@ internal class AgentToolCallValidator(tools: JSONArray) {
         /** 报错时最多附带的单分支失败原因条数（防止分支多时刷屏）。 */
         const val MAX_REPORTED_BRANCH_FAILURES = 3
         const val REDACTED_KEY = "_redacted"
+
+        /** 生产脱敏形状（AgentConversationCodec）：`{"redacted":true}`。 */
+        const val REDACTED_BOOL_KEY = "redacted"
         val REDACTED_MARKERS = listOf("_note", "_fields")
 
         /** 全角引号（U+FF02 / U+201C / U+201D）：JSON 解析失败时的对症引导用。 */
@@ -672,7 +685,7 @@ internal class AgentToolCallValidator(tools: JSONArray) {
 
         /** 脱敏占位不是参数：取值不可恢复，唯一出路是重新取数。 */
         const val REDACTED_REPLAY_GUIDANCE =
-            "参数是会话里的脱敏占位（_redacted/_note/_fields），不能原样重发，真实取值不会被恢复。" +
+            "参数是会话里的脱敏占位（_redacted/_note/_fields 或 redacted:true），不能原样重发，真实取值不会被恢复。" +
                 "请改为重新取数：例如先 observe_screen 重新截图，再用返回的新路径调用 read_image；" +
                 "或用真实参数重新调用该工具。禁止重复提交相同占位参数。"
     }
