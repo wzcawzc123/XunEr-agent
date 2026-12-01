@@ -321,8 +321,13 @@ internal object AgentConversationCodec {
                     var removedAny = false
                     for (index in 0 until calls.length()) {
                         val call = calls.optJSONObject(index) ?: continue
-                        val name = call.optJSONObject("function")?.optString("name").orEmpty()
-                        if (AgentSensitiveToolPolicy.isSensitive(name)) {
+                        val function = call.optJSONObject("function")
+                        val name = function?.optString("name").orEmpty()
+                        // 双重判定：名单内工具（含 mcp_*）+ 已脱敏的 arguments 占位。
+                        // 后者兜住动态敏感工具（如 set_device_state：执行路径标 ToolResult(sensitive=true)
+                        // 但不在 AgentSensitiveToolPolicy 名单）——transcript 已脱敏，仅按名字判会残留骨架。
+                        val arguments = function?.opt("arguments")
+                        if (AgentSensitiveToolPolicy.isSensitive(name) || isRedactedArgumentsValue(arguments)) {
                             removedAny = true
                             call.optString("id").takeIf { it.isNotBlank() }?.let(removedCallIds::add)
                         } else {
@@ -342,6 +347,49 @@ internal object AgentConversationCodec {
             kept += message
         }
         return kept
+    }
+
+    /**
+     * conversation_history 出口投影：敏感调用骨架不得在历史查询里重新暴露。
+     *
+     * 含敏感调用（名单工具或已脱敏占位参数）的 assistant 消息转为纯文字事件——
+     * 消息条目数保持不变，分页 message_index / offset / query 续读不受影响；
+     * 结果消息的 content 在 transcript 脱敏后本就是省略文案，无需再投影。
+     */
+    fun projectForHistoryRead(
+        message: AgentModelClient.ConversationMessage,
+    ): AgentModelClient.ConversationMessage {
+        if (message.role == "assistant" && message.toolCallsJson.isNotBlank()) {
+            val calls = runCatching { JSONArray(message.toolCallsJson) }.getOrNull()
+            if (calls != null) {
+                val kept = JSONArray()
+                var removedAny = false
+                for (index in 0 until calls.length()) {
+                    val call = calls.optJSONObject(index) ?: continue
+                    val function = call.optJSONObject("function")
+                    val name = function?.optString("name").orEmpty()
+                    if (AgentSensitiveToolPolicy.isSensitive(name) ||
+                        isRedactedArgumentsValue(function?.opt("arguments"))
+                    ) {
+                        removedAny = true
+                    } else {
+                        kept.put(call)
+                    }
+                }
+                if (removedAny) {
+                    if (kept.length() == 0) {
+                        return message.copy(
+                            content = "[敏感工具调用已省略，可重新调用工具]",
+                            contentJson = "",
+                            toolCallsJson = "",
+                            reasoningContent = "",
+                        )
+                    }
+                    return message.copy(toolCallsJson = kept.toString())
+                }
+            }
+        }
+        return message
     }
 
     fun durableMessage(message: JSONObject): AgentModelClient.ConversationMessage =

@@ -9,6 +9,57 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConversationHistoryToolTest {
+    @Test fun sensitiveCallSkeletonIsHiddenFromHistoryRead() {
+        // memory_write、MCP、动态敏感工具（set_device_state）的调用骨架都不得在历史查询里重新暴露。
+        listOf("memory_write", "mcp_a93c2124_mt_file_read", "set_device_state").forEach { name ->
+            val assistant = AgentModelClient.ConversationMessage("assistant", "", toolCallsJson =
+                """[{"id":"call-1","type":"function","function":{"name":"$name","arguments":"[敏感参数未写入持久会话]"}}]""")
+            val result = JSONObject(ConversationHistoryTool { listOf(assistant) }
+                .execute(AgentModelClient.ToolCall("c", "conversation_history", "{}")).content)
+            val text = result.getJSONArray("entries").getJSONObject(0).getString("text")
+            assertFalse("$name 的调用骨架不得暴露：$text", text.contains("tool_calls"))
+            assertFalse("$name 的占位参数不得暴露：$text", text.contains("敏感参数未写入"))
+            assertTrue("$name 应转为文字事件：$text", text.contains("敏感工具调用已省略"))
+        }
+    }
+
+    @Test fun mixedCallsKeepOnlyNonSensitiveSkeleton() {
+        val assistant = AgentModelClient.ConversationMessage("assistant", "", toolCallsJson =
+            """[{"id":"a1","type":"function","function":{"name":"memory_write","arguments":"[敏感参数未写入持久会话]"}},{"id":"a2","type":"function","function":{"name":"web_search","arguments":"{\"query\":\"x\"}"}}]""")
+        val result = JSONObject(ConversationHistoryTool { listOf(assistant) }
+            .execute(AgentModelClient.ToolCall("c", "conversation_history", "{}")).content)
+        val text = result.getJSONArray("entries").getJSONObject(0).getString("text")
+        assertTrue("非敏感调用保留：$text", text.contains("web_search"))
+        assertFalse("敏感调用不保留：$text", text.contains("memory_write"))
+    }
+
+    @Test fun historyProjectionKeepsMessageIndicesStable() {
+        // 投影只转文字事件、不删消息：message_index 与分页续读不受影响。
+        val messages = listOf(
+            AgentModelClient.ConversationMessage("user", "问题"),
+            AgentModelClient.ConversationMessage("assistant", "", toolCallsJson =
+                """[{"id":"a1","type":"function","function":{"name":"memory_write","arguments":"[敏感参数未写入持久会话]"}}]"""),
+            AgentModelClient.ConversationMessage("tool", "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]", toolCallId = "a1"),
+            AgentModelClient.ConversationMessage("assistant", "答复"),
+        )
+        val tool = ConversationHistoryTool { messages }
+        val result = JSONObject(tool.execute(AgentModelClient.ToolCall("c", "conversation_history", "{}")).content)
+        val entries = result.getJSONArray("entries")
+        assertEquals("消息条目数不变", 4, entries.length())
+        assertEquals(3, entries.getJSONObject(3).getInt("message_index"))
+        assertTrue(entries.getJSONObject(2).getString("text").contains("tool"))
+    }
+
+    @Test fun searchCannotFindRedactedSensitiveArguments() {
+        // query 检索不得命中已被脱敏的敏感参数（投影后文本里不存在原文）。
+        val assistant = AgentModelClient.ConversationMessage("assistant", "", toolCallsJson =
+            """[{"id":"a1","type":"function","function":{"name":"memory_write","arguments":"[敏感参数未写入持久会话]"}}]""")
+        val result = JSONObject(ConversationHistoryTool { listOf(assistant) }
+            .execute(AgentModelClient.ToolCall("c", "conversation_history", """{"query":"敏感参数"}""")).content)
+        assertEquals(0, result.getJSONArray("entries").length())
+    }
+
+
     @Test fun pagesReconstructEveryCharacterOfLargeMessage() {
         val message = AgentModelClient.ConversationMessage("assistant", "事实😀".repeat(15_000))
         var loads = 0
