@@ -490,12 +490,16 @@ internal object AgentConversationCodec {
                 }
                 if (removedAny) {
                     if (kept.length() == 0) {
-                        return message.copy(
-                            content = "[敏感工具调用已省略，可重新调用工具]",
-                            contentJson = "",
-                            toolCallsJson = "",
-                            reasoningContent = "",
-                        )
+                        return if (message.content.isNotBlank() || message.contentJson.isNotBlank()) {
+                            message.copy(toolCallsJson = "")
+                        } else {
+                            message.copy(
+                                content = "[敏感工具调用已省略，可重新调用工具]",
+                                contentJson = "",
+                                toolCallsJson = "",
+                                reasoningContent = "",
+                            )
+                        }
                     }
                     return message.copy(toolCallsJson = kept.toString())
                 }
