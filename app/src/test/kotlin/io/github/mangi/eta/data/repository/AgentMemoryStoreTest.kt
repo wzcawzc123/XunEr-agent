@@ -210,5 +210,23 @@ class AgentMemoryStoreTest {
         assertEquals(snapshot.revision, result.snapshot.revision)
     }
 
+    @Test
+    fun rewritingIdenticalContentRecordsNoExtraHistory() {
+        // mutate 有 changed 短路，replaceAll 系此前没有：同内容重复写入也记历史快照，
+        // 用户撤销列表里会堆满一模一样的留档。
+        val store = store()
+        store.replaceAll("第一版")
+        store.replaceAll("第二版")
+        val revision = store.snapshot().revision
+        val historyBefore = store.listHistory().size
+
+        val rewritten = store.replaceAllIfRevision("第二版", revision) as AgentMemoryWriteResult.Success
+        assertFalse("同内容写入不算变更", rewritten.changed)
+        assertEquals("同内容写入不得新增历史快照", historyBefore, store.listHistory().size)
+
+        store.replaceAll("第二版")
+        assertEquals("replaceAll 同样不得新增历史快照", historyBefore, store.listHistory().size)
+    }
+
     private fun store(): AgentMemoryStore = AgentMemoryStore(temporaryFolder.newFolder())
 }

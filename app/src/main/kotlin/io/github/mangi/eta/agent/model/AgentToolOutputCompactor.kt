@@ -33,7 +33,8 @@ internal object AgentToolOutputCompactor {
         val head = content.take(KEEP_HEAD_CHARS)
         val tail = content.takeLast(KEEP_TAIL_CHARS)
         val omitted = content.length - head.length - tail.length
-        val lineCount = content.count { it == '\n' } + 1
+        // 末尾换行只是上一行的终止符，不另起一行；否则 9999 行会被多报成「共约 10000 行」。
+        val lineCount = content.count { it == '\n' } + if (content.endsWith('\n')) 0 else 1
         val errors = extractErrors(content)
         return buildString {
             append(head)

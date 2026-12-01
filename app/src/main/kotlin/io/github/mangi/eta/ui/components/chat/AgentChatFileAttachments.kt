@@ -50,6 +50,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -212,7 +214,23 @@ internal fun AgentAttachmentPickerButton(
 
     // 拍照：先生成缓存文件的 content Uri 交给系统相机，成功后作为图片附件回填。
     // 同时记住本地文件，取消/失败时删掉，避免 cam_*.jpg 在缓存里堆积。
-    var cameraTarget by remember { mutableStateOf<CameraTarget?>(null) }
+    // CameraTarget 里的 File/Uri 都不是可保存类型：存文件路径字符串、恢复时再转回目标，
+    // 进程重建后相机回调仍能找回文件。
+    val cameraTargetSaver = remember {
+        Saver<CameraTarget?, String>(
+            save = { it?.file?.absolutePath },
+            restore = { path ->
+                runCatching {
+                    val file = File(path)
+                    CameraTarget(
+                        FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file),
+                        file,
+                    )
+                }.getOrNull()
+            },
+        )
+    }
+    var cameraTarget by rememberSaveable(stateSaver = cameraTargetSaver) { mutableStateOf<CameraTarget?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success ->
