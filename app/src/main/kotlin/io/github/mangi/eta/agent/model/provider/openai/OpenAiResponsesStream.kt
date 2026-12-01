@@ -232,9 +232,12 @@ internal object OpenAiResponsesStream {
                 }
                 "response.function_call_arguments.done" -> {
                     val call = toolCalls[event.optString("item_id")] ?: return@readProviderSse true
-                    if (event.has("arguments")) {
+                    // 终态为空白时保留已累计的增量：兼容端点终态 arguments 缺失/空串
+                    // 会把完整增量静默清空成 {}（上游 #352 参数丢失同类），仅非空终态覆盖。
+                    val finalArguments = event.optString("arguments")
+                    if (event.has("arguments") && finalArguments.isNotBlank()) {
                         call.arguments.clear()
-                        call.arguments.append(event.optString("arguments"))
+                        call.arguments.append(finalArguments)
                     }
                 }
                 "response.output_item.done" -> {

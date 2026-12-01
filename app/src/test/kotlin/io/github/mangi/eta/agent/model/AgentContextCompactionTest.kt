@@ -129,6 +129,28 @@ class AgentContextCompactionTest {
         assertFalse(persisted.contains("SECRET_DEV_RESULT"))
     }
 
+    @Test
+    fun placeholderOnlySensitiveCallsDisableCacheReuse() {
+        // 纵深防御：即使已脱敏占位调用绕过 prune 进入 messages（sensitiveIds 空、名单外），
+        // hasSensitiveCalls 也必须靠占位识别禁用缓存复用，摘要请求不得出现其骨架。
+        val messages = jsonHistory()
+        messages.put(JSONObject().put("role", "assistant").put("content", JSONObject.NULL)
+            .put("tool_calls", JSONArray().put(JSONObject().put("id", "call-x").put("type", "function")
+                .put("function", JSONObject().put("name", "set_device_state")
+                    .put("arguments", AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER)))))
+        messages.put(JSONObject().put("role", "tool").put("tool_call_id", "call-x")
+            .put("content", "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]"))
+        messages.put(AgentConversationCodec.userTextMessage("最新问题"))
+        var sawRequest = false
+        AgentContextCompactor(config, provider { request, _ ->
+            sawRequest = true
+            val body = request.messages.toString()
+            assertFalse("占位调用骨架不得进摘要请求: $body", body.contains("set_device_state"))
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = true).compact(messages, 1, emptySet())
+        assertTrue(sawRequest)
+    }
+
     private fun sensitiveMemoryHistory(secretArg: String, secretResult: String, id: String = "call-s"): JSONArray {
         val messages = jsonHistory()
         messages.put(JSONObject().put("role", "assistant").put("content", JSONObject.NULL)

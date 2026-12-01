@@ -98,6 +98,9 @@ internal class AgentContextCompactor(
                 call.optString("id") in sensitiveIds ||
                     AgentSensitiveToolPolicy.isSensitive(
                         call.optJSONObject("function")?.optString("name").orEmpty(),
+                    ) ||
+                    AgentConversationCodec.isRedactedArgumentsValue(
+                        call.optJSONObject("function")?.opt("arguments"),
                     )
             }
         }

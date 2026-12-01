@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
+import io.github.mangi.eta.core.AndroidAgentLogger
+
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.AgentToolDefinition
