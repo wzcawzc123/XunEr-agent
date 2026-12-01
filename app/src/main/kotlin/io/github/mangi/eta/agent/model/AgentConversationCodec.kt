@@ -271,11 +271,20 @@ internal object AgentConversationCodec {
         for (index in 0 until calls.length()) {
             val call = calls.optJSONObject(index) ?: continue
             val function = call.optJSONObject("function") ?: continue
-            if (isLegacyRedactedArguments(function.opt("arguments"))) {
-                function.put("arguments", REDACTED_ARGUMENTS_PLACEHOLDER)
+            if (isRedactedArgumentsValue(function.opt("arguments"))) {
+                // 直接摘掉 arguments 键而不是换成占位文本：真机实测模型会连占位文本一起
+                // 当模板复制（生成 {"arguments":"[敏感参数未写入持久会话]"}）——任何键值对
+                // 都可能被模仿，只有「无参数记录」不会。
+                function.remove("arguments")
             }
         }
         return calls
+    }
+
+    /** 占位判定：新纯文本占位 + 旧 JSON 占位三变体（{_redacted…} / {"redacted":任意值} / {_note,_fields}）。 */
+    private fun isRedactedArgumentsValue(value: Any?): Boolean {
+        if (value is String && value == REDACTED_ARGUMENTS_PLACEHOLDER) return true
+        return isLegacyRedactedArguments(value)
     }
 
     /** 旧占位形态判定：{_redacted…} / {"redacted":任意值} / {_note,_fields} 组合；新占位是纯文本不是 JSON，天然不命中。 */
@@ -288,6 +297,51 @@ internal object AgentConversationCodec {
             parsed != null && isLegacyRedactedArguments(parsed)
         }
         else -> false
+    }
+
+    /**
+     * 从模型可见历史中成对摘除敏感工具调用（工具骨架 + 结果）。
+     *
+     * 只把参数换成占位不够：真机实测（2026-12-01）模型会连占位文本一起当参数模板复制
+     * （生成 {"arguments":"[敏感参数未写入持久会话]"}），记忆写入再次失败。
+     * 占位对隐私足够，对「防模仿」不够——必须让敏感工具的名字与参数在跨回合历史里完全不出现。
+     * 当前回合内模型仍能看到原始调用（脱敏只影响持久化），「仅供当前回合使用」的语义由此成立。
+     */
+    fun pruneSensitiveToolCalls(
+        history: List<AgentModelClient.ConversationMessage>,
+    ): List<AgentModelClient.ConversationMessage> {
+        val removedCallIds = mutableSetOf<String>()
+        val kept = ArrayList<AgentModelClient.ConversationMessage>(history.size)
+        for (message in history) {
+            val toolCallsJson = message.toolCallsJson
+            if (message.role == "assistant" && toolCallsJson.isNotBlank()) {
+                val calls = runCatching { JSONArray(toolCallsJson) }.getOrNull()
+                if (calls != null) {
+                    val keptCalls = JSONArray()
+                    var removedAny = false
+                    for (index in 0 until calls.length()) {
+                        val call = calls.optJSONObject(index) ?: continue
+                        val name = call.optJSONObject("function")?.optString("name").orEmpty()
+                        if (AgentSensitiveToolPolicy.isSensitive(name)) {
+                            removedAny = true
+                            call.optString("id").takeIf { it.isNotBlank() }?.let(removedCallIds::add)
+                        } else {
+                            keptCalls.put(call)
+                        }
+                    }
+                    if (removedAny) {
+                        if (keptCalls.length() == 0 && message.content.isBlank() && message.contentJson.isBlank()) {
+                            continue
+                        }
+                        kept += message.copy(toolCallsJson = keptCalls.toString())
+                        continue
+                    }
+                }
+            }
+            if (message.role == "tool" && message.toolCallId in removedCallIds) continue
+            kept += message
+        }
+        return kept
     }
 
     fun durableMessage(message: JSONObject): AgentModelClient.ConversationMessage =

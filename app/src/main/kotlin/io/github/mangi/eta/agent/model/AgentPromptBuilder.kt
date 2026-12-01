@@ -32,7 +32,7 @@ internal object AgentPromptBuilder {
             executionContext,
             extraSystemContext,
         )
-        history.forEach { item ->
+        AgentConversationCodec.pruneSensitiveToolCalls(history).forEach { item ->
             runCatching { AgentConversationCodec.toJsonObject(item) }.getOrNull()?.let(messages::put)
         }
         messages.put(AgentConversationCodec.userMessage(prompt, images))
