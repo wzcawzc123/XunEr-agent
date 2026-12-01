@@ -20,6 +20,13 @@ internal object AgentConversationCodec {
     const val SENSITIVE_TOOL_OMITTED_TEXT =
         "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]"
 
+    /**
+     * 敏感工具参数的占位形态：刻意不是合法 JSON。
+     * 旧形态 {"redacted":true} 是合法 JSON，弱模型把它当成正确参数格式照抄
+     * （上游 Issue #323 实锤），生成 {"redacted":"true"} 之类的重放；
+     * 发给模型前 [normalizeRedactedToolCalls] 会把历史里的旧占位统一改写成这个形态。
+     */
+    const val REDACTED_ARGUMENTS_PLACEHOLDER = "[敏感参数未写入持久会话]"
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
@@ -213,7 +220,10 @@ internal object AgentConversationCodec {
                     target.put("reasoning_content", message.reasoningContent)
                 }
                 if (message.toolCallsJson.isNotBlank()) {
-                    target.put("tool_calls", JSONTokener(message.toolCallsJson).nextValue())
+                    target.put(
+                        "tool_calls",
+                        normalizeRedactedToolCalls(JSONTokener(message.toolCallsJson).nextValue()),
+                    )
                 }
             }
 
