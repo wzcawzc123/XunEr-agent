@@ -32,7 +32,7 @@ internal object AgentImageCodec {
         mimeHint: String = "image/jpeg",
     ): AgentModelClient.ModelImage {
         require(bytes.isNotEmpty()) { "图片内容为空" }
-        require(bytes.size <= MAX_SCREEN_IMAGE_BYTES) { "图片数据过大：${bytes.size}" }
+        require(bytes.size <= MAX_USER_ATTACHMENT_INPUT_BYTES) { "图片数据过大：${bytes.size}" }
         // 已编码图片只读取尺寸和格式，正文保留原始字节。
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
@@ -50,14 +50,17 @@ internal object AgentImageCodec {
         )
     }
 
-    /** 用户附件统一流式规范化为模型兼容的 JPEG，并严格收敛到目标预算以内。 */
+    /**
+     * 用户附件统一流式规范化为模型兼容的 JPEG，并严格收敛到目标预算以内；
+     * 超视觉发送档（字节 >12MiB 或像素 >4MP）的按 [AgentModelImageEncoder.userAttachmentBudget] 降级。
+     */
     fun fromAttachmentBytes(
         bytes: ByteArray,
         source: String,
         mimeHint: String = "image/jpeg",
         budget: ModelImageBudget = ModelImageBudget.DEFAULT,
     ): AgentModelClient.ModelImage =
-        AgentModelImageEncoder.attachment(bytes, source, mimeHint, budget)
+        fromUserAttachmentBytes(bytes, source, mimeHint, budget)
             ?: error("无法解码图片")
 
     fun fromAttachmentFile(
@@ -66,17 +69,39 @@ internal object AgentImageCodec {
         mimeHint: String = "image/jpeg",
         budget: ModelImageBudget = ModelImageBudget.DEFAULT,
     ): AgentModelClient.ModelImage =
-        AgentModelImageEncoder.encodeFileForModel(file, source, mimeHint, budget)
-            ?: error("无法解码图片")
+        fromUserAttachmentFile(file, source, preserveOriginal = false, mimeHint = mimeHint, budget = budget)
 
     fun fromAttachmentDescriptor(
         inputStream: FileInputStream,
         source: String,
         mimeHint: String = "image/jpeg",
         budget: ModelImageBudget = ModelImageBudget.DEFAULT,
-    ): AgentModelClient.ModelImage =
-        AgentModelImageEncoder.encodeSeekableDescriptorForModel(inputStream, source, mimeHint, budget)
-            ?: error("无法解码图片")
+    ): AgentModelClient.ModelImage {
+        // 与 exceedsUserAttachmentLimits 同一判定，但只读字节数与解码边界，保持流式不整读原图。
+        val effectiveBudget = if (descriptorExceedsUserAttachmentLimits(inputStream)) {
+            AgentModelImageEncoder.userAttachmentBudget(budget)
+        } else {
+            budget
+        }
+        return AgentModelImageEncoder.encodeSeekableDescriptorForModel(
+            inputStream = inputStream,
+            source = source,
+            mimeHint = mimeHint,
+            budget = effectiveBudget,
+        ) ?: error("无法解码图片")
+    }
+
+    /** 可 seek 文件描述符形态的降级判定：读 channel 字节数 + 解码边界，规则同 [AgentModelImageEncoder.exceedsUserAttachmentLimits]。 */
+    private fun descriptorExceedsUserAttachmentLimits(inputStream: FileInputStream): Boolean = runCatching {
+        val declaredBytes = inputStream.channel.size()
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        inputStream.channel.position(0L)
+        BitmapFactory.decodeStream(inputStream, null, options)
+        AgentModelImageEncoder.exceedsUserAttachmentLimits(declaredBytes, options.outWidth, options.outHeight)
+    }.getOrDefault(false).also {
+        // 解码边界探测会消耗流位置，无论成败都复位，保证后续编码从头读。
+        runCatching { inputStream.channel.position(0L) }
+    }
 
     /** 已有截图编码直接透传，不解码像素、缩放或转换格式。 */
     fun fromScreenBytes(
@@ -245,7 +270,7 @@ internal object AgentImageCodec {
             return if (preserveOriginal) {
                 fromScreenBytes(raw, source, mimeHint)
             } else {
-                AgentModelImageEncoder.attachment(raw, source, mimeHint, budget)
+                fromUserAttachmentBytes(raw, source, mimeHint, budget)
             }
         }
 
@@ -256,11 +281,15 @@ internal object AgentImageCodec {
             }
             if (uri.scheme == "file") {
                 val file = uri.path?.let(::File)?.takeIf(File::isFile) ?: return null
-                return readLocalFile(file, source, preserveOriginal, budget)
+                return runCatching {
+                    fromUserAttachmentFile(file, source, preserveOriginal, budget = budget)
+                }.getOrNull()
             }
             val file = File(trimmed)
             if (file.isFile) {
-                return readLocalFile(file, source, preserveOriginal, budget)
+                return runCatching {
+                    fromUserAttachmentFile(file, source, preserveOriginal, budget = budget)
+                }.getOrNull()
             }
         }
 
@@ -271,23 +300,42 @@ internal object AgentImageCodec {
             if (preserveOriginal) {
                 fromScreenBytes(decoded, source)
             } else {
-                AgentModelImageEncoder.attachment(decoded, source, "image/jpeg", budget)
+                fromUserAttachmentBytes(decoded, source, "image/jpeg", budget)
             }
         }.getOrNull()
     }
 
-    private fun readLocalFile(
+    /** 用户附件（字节数形态）：与相机/相册走同一套降级判定，超视觉发送档走降级编码。 */
+    private fun fromUserAttachmentBytes(
+        bytes: ByteArray,
+        source: String,
+        mimeHint: String = "image/jpeg",
+        budget: ModelImageBudget = ModelImageBudget.DEFAULT,
+    ): AgentModelClient.ModelImage? =
+        if (AgentModelImageEncoder.exceedsUserAttachmentLimits(bytes)) {
+            AgentModelImageEncoder.userAttachment(bytes, source, mimeHint, budget)
+        } else {
+            AgentModelImageEncoder.attachment(bytes, source, mimeHint, budget)
+        }
+
+    /**
+     * 用户附件（文件形态）：与字节数形态走同一套判定，避免同一张照片
+     * 从相册选被降级、从路径传却整张发出。
+     */
+    private fun fromUserAttachmentFile(
         file: File,
         source: String,
         preserveOriginal: Boolean,
-        budget: ModelImageBudget,
-    ): AgentModelClient.ModelImage? = runCatching {
-        if (preserveOriginal) {
-            fromBytes(file.readBytesLimited(MAX_SCREEN_IMAGE_BYTES), source).copy(preserveOriginal = true)
+        mimeHint: String = "image/jpeg",
+        budget: ModelImageBudget = ModelImageBudget.DEFAULT,
+    ): AgentModelClient.ModelImage {
+        val bytes = file.readBytesLimited(MAX_USER_ATTACHMENT_INPUT_BYTES)
+        return if (preserveOriginal) {
+            fromBytes(bytes, source, mimeHint).copy(preserveOriginal = true)
         } else {
-            AgentModelImageEncoder.encodeFileForModel(file, source, budget = budget)
+            fromUserAttachmentBytes(bytes, source, mimeHint, budget) ?: error("无法解码图片")
         }
-    }.getOrNull()
+    }
 
     /**
      * 部分 ROM 的 Photo Picker 只实现 typed asset 或文件描述符读取。
@@ -313,7 +361,7 @@ internal object AgentImageCodec {
                 }.getOrNull()
             } else {
                 runCatching {
-                    AgentModelImageEncoder.encodeFileForModel(tempFile, source, mimeHint, budget)
+                    fromUserAttachmentFile(tempFile, source, preserveOriginal = false, mimeHint = mimeHint, budget = budget)
                 }.getOrNull()
             }
         } catch (_: IOException) {
