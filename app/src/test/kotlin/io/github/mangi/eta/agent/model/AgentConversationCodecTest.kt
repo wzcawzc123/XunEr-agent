@@ -12,6 +12,95 @@ import io.github.mangi.eta.agent.model.provider.openai.ResponsesEphemeralState
 
 class AgentConversationCodecTest {
     @Test
+    fun redactedArgumentsPlaceholderIsPlainTextNotJson() {
+        // 占位若长得像参数（旧形态 {"redacted":true} 是合法 JSON），弱模型会照抄成重放
+        // （上游 Issue #323）；新占位必须是纯文本，让模型一眼识别为占位而非格式范例。
+        val assistant = JSONObject()
+            .put("role", "assistant")
+            .put("content", JSONObject.NULL)
+            .put(
+                "tool_calls",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "call-1")
+                        .put("type", "function")
+                        .put(
+                            "function",
+                            JSONObject()
+                                .put("name", "memory_write")
+                                .put("arguments", """{"mode":"append","revision":"${"a".repeat(64)}","content":"x"}""")
+                        )
+                )
+            )
+        val toolResult = JSONObject()
+            .put("role", "tool")
+            .put("tool_call_id", "call-1")
+            .put("content", "写入成功")
+
+        val transcript = AgentConversationCodec.transcript(
+            JSONArray().put(assistant).put(toolResult),
+            0,
+            setOf("call-1"),
+        )
+
+        val toolCallsJson = transcript.first { it.role == "assistant" }.toolCallsJson
+        assertTrue(toolCallsJson.contains(AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER))
+        assertFalse("占位不得含 redacted 标记", toolCallsJson.contains("redacted"))
+        assertFalse(
+            "占位不得是合法 JSON",
+            runCatching { JSONObject(AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER) }.isSuccess,
+        )
+    }
+
+    @Test
+    fun legacyRedactedPlaceholdersAreNormalizedBeforeReachingModel() {
+        listOf(
+            """{"redacted":true}""",
+            """{"redacted":"true"}""",
+            """{"redacted":"null"}""",
+            """{"_redacted":1,"_note":"x","_fields":"y"}""",
+        ).forEach { legacy ->
+            val assistant = JSONObject()
+                .put("role", "assistant")
+                .put("content", JSONObject.NULL)
+                .put(
+                    "tool_calls",
+                    JSONArray().put(
+                        JSONObject().put("id", "call-1").put("type", "function")
+                            .put("function", JSONObject().put("name", "memory_write").put("arguments", legacy))
+                    )
+                )
+            val durable = AgentConversationCodec.durableMessage(assistant)
+            val replayed = AgentConversationCodec.toJsonObject(durable)
+            val arguments = replayed.getJSONArray("tool_calls").getJSONObject(0)
+                .getJSONObject("function").getString("arguments")
+            assertEquals("旧占位 $legacy 必须被改写", AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER, arguments)
+        }
+    }
+
+    @Test
+    fun ordinaryToolArgumentsSurviveRedactedNormalization() {
+        val arguments = """{"revision":"${"b".repeat(64)}","mode":"append"}"""
+        val assistant = JSONObject()
+            .put("role", "assistant")
+            .put("content", JSONObject.NULL)
+            .put(
+                "tool_calls",
+                JSONArray().put(
+                    JSONObject().put("id", "call-1").put("type", "function")
+                        .put("function", JSONObject().put("name", "memory_write").put("arguments", arguments))
+                )
+            )
+        val durable = AgentConversationCodec.durableMessage(assistant)
+        val replayed = AgentConversationCodec.toJsonObject(durable)
+        assertEquals(
+            "正常参数不得被改写",
+            arguments,
+            replayed.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments"),
+        )
+    }
+
+    @Test
     fun toolRoundTripPreservesReasoningContentForCompatibleProviders() {
         val assistant = JSONObject()
             .put("role", "assistant")

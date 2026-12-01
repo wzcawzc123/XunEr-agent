@@ -126,8 +126,10 @@ internal class AgentToolCallValidator(tools: JSONArray) {
 
     private fun isRedactedPayload(value: JSONObject): Boolean {
         if (value.has(REDACTED_KEY)) return true
-        // 生产脱敏（AgentConversationCodec）把整份参数替换成 {"redacted":true}。
-        if (value.optBoolean(REDACTED_BOOL_KEY, false)) return true
+        // 历史脱敏占位 {"redacted":…} 的单键变体（布尔/字符串/数字）都算占位指纹——
+        // 模型重放时常把布尔写成 "true" 字符串乃至 "null"（真机报错 redacted(str:4) 实锤），按值判定会漏。
+        // 仅限单键：{"redacted":false,"path":…} 这类带真实字段的参数不是占位（有测试钉住）。
+        if (value.has(REDACTED_BOOL_KEY) && value.length() == 1) return true
         return REDACTED_MARKERS.all { value.has(it) }
     }
 

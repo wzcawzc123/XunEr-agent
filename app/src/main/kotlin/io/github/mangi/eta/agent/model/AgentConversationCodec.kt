@@ -19,6 +19,14 @@ internal object AgentConversationCodec {
     private const val IMAGE_OMITTED_TEXT = "[图片观察已在当前回合使用，未写入持久会话]"
     private const val SENSITIVE_TOOL_OMITTED_TEXT =
         "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]"
+
+    /**
+     * 敏感工具参数的占位形态：刻意不是合法 JSON。
+     * 旧形态 {"redacted":true} 是合法 JSON，弱模型把它当成正确参数格式照抄
+     * （上游 Issue #323 实锤），生成 {"redacted":"true"} 之类的重放；
+     * 发给模型前 [normalizeRedactedToolCalls] 会把历史里的旧占位统一改写成这个形态。
+     */
+    const val REDACTED_ARGUMENTS_PLACEHOLDER = "[敏感参数未写入持久会话]"
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
@@ -64,7 +72,10 @@ internal object AgentConversationCodec {
                     target.put("reasoning_content", message.reasoningContent)
                 }
                 if (message.toolCallsJson.isNotBlank()) {
-                    target.put("tool_calls", JSONTokener(message.toolCallsJson).nextValue())
+                    target.put(
+                        "tool_calls",
+                        normalizeRedactedToolCalls(JSONTokener(message.toolCallsJson).nextValue()),
+                    )
                 }
             }
 
@@ -243,9 +254,40 @@ internal object AgentConversationCodec {
             val call = calls.optJSONObject(index) ?: continue
             if (call.optString("id") !in sensitiveToolCallIds) continue
             call.optJSONObject("function")
-                ?.put("arguments", JSONObject().put("redacted", true).toString())
+                ?.put("arguments", REDACTED_ARGUMENTS_PLACEHOLDER)
         }
         return copy
+    }
+
+    /**
+     * 发给模型前把历史里的旧脱敏占位统一改写为 [REDACTED_ARGUMENTS_PLACEHOLDER]。
+     *
+     * 旧版本把脱敏参数写成 {"redacted":true} 合法 JSON 并随历史注入 prompt，
+     * 弱模型会照抄该形状生成重放（上游 Issue #323）；这里在出口兜住所有旧形态，
+     * 使脱敏占位永远不可能以参数格式出现在模型可见的请求里——旧会话 checkpoint 无需迁移。
+     */
+    private fun normalizeRedactedToolCalls(value: Any?): Any? {
+        val calls = value as? JSONArray ?: return value
+        for (index in 0 until calls.length()) {
+            val call = calls.optJSONObject(index) ?: continue
+            val function = call.optJSONObject("function") ?: continue
+            if (isLegacyRedactedArguments(function.opt("arguments"))) {
+                function.put("arguments", REDACTED_ARGUMENTS_PLACEHOLDER)
+            }
+        }
+        return calls
+    }
+
+    /** 旧占位形态判定：{_redacted…} / {"redacted":任意值} / {_note,_fields} 组合；新占位是纯文本不是 JSON，天然不命中。 */
+    private fun isLegacyRedactedArguments(value: Any?): Boolean = when (value) {
+        is JSONObject ->
+            value.has("_redacted") || value.has("redacted") ||
+                (value.has("_note") && value.has("_fields"))
+        is String -> {
+            val parsed = runCatching { JSONObject(value) }.getOrNull()
+            parsed != null && isLegacyRedactedArguments(parsed)
+        }
+        else -> false
     }
 
     fun durableMessage(message: JSONObject): AgentModelClient.ConversationMessage =

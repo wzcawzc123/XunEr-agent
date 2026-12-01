@@ -476,6 +476,30 @@ class AgentToolCallValidatorTest {
     }
 
     @Test
+    fun redactedPlaceholderVariantMatrixIsGuidedNotReportedAsMissingFields() {
+        // 真机故障：模型把手写的 {"redacted":"true"} 重放给 memory_write，旧检测
+        // （optBoolean 按值判定）漏掉字符串变体，落 schema 校验报
+        // 「缺少必填字段 mode、revision；已收到字段：redacted(str:4)」。
+        // 单键占位的任何值变体都必须命中脱敏引导，而不是被当普通参数报缺字段。
+        val validator = validator(
+            JSONObject("""{"type":"object","required":["mode"],"properties":{"mode":{"type":"string"}}}""")
+        )
+        listOf(
+            """{"redacted":true}""",
+            """{"redacted":"true"}""",
+            """{"redacted":"null"}""",
+            """{"redacted":1}""",
+            """{"redacted":"1"}""",
+            """{"_redacted":"x"}""",
+        ).forEach { payload ->
+            val message = validator.validate(call(payload))
+            assertNotNull("变体 $payload 必须被拦截", message)
+            assertTrue("变体 $payload 应命中脱敏引导：$message", message.orEmpty().contains("脱敏占位"))
+            assertFalse("变体 $payload 不应报缺字段", message.orEmpty().contains("缺少必填字段"))
+        }
+    }
+
+    @Test
     fun validateDeclaredGivesRetiredToolGuidanceAndNullForUnknownNames() {
         // validateDeclared 此前对未声明名字一律 return null，validate() 里的退役工具
         // 迁移指引（run_command→terminal）永远走不到。现在退役名直接给迁移指引，
