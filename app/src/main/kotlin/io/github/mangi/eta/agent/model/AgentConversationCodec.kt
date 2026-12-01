@@ -237,6 +237,26 @@ internal object AgentConversationCodec {
         }
     }
 
+    private val REJECTED_RESULT_CODES = setOf(
+        "TRUNCATED_TOOL_CALL",
+        "UNEXPECTED_TOOL_CALL",
+        "TOOL_NOT_AVAILABLE",
+        "TOOL_DISABLED",
+        "INVALID_TOOL",
+        "UNKNOWN_TOOL",
+        "MEMORY_DISABLED",
+        "REAL_MEMORY_READ_ONLY",
+        "DEVICE_DIRECT_TOOLS_DISABLED",
+        "DEVICE_SENSITIVE_READ_TOOLS_DISABLED",
+        "DEVICE_SENSITIVE_ACTION_TOOLS_DISABLED",
+    )
+
+    internal fun rejectedErrorCode(content: String): String? {
+        val parsed = runCatching { JSONObject(content) }.getOrNull() ?: return null
+        if (parsed.optBoolean("ok", true)) return null
+        return parsed.optString("code").takeIf { it in REJECTED_RESULT_CODES }
+    }
+
     private fun redactSensitiveToolData(
         source: JSONObject,
         sensitiveToolCallIds: Set<String>,
@@ -247,7 +267,9 @@ internal object AgentConversationCodec {
             copy.optString("role") == "tool" &&
             copy.optString("tool_call_id") in sensitiveToolCallIds
         ) {
-            copy.put("content", SENSITIVE_TOOL_OMITTED_TEXT)
+            if (rejectedErrorCode(copy.optString("content")) == null) {
+                copy.put("content", SENSITIVE_TOOL_OMITTED_TEXT)
+            }
         }
         val calls = copy.optJSONArray("tool_calls") ?: return copy
         for (index in 0 until calls.length()) {
@@ -290,7 +312,8 @@ internal object AgentConversationCodec {
     /** 旧占位形态判定：{_redacted…} / {"redacted":任意值} / {_note,_fields} 组合；新占位是纯文本不是 JSON，天然不命中。 */
     private fun isLegacyRedactedArguments(value: Any?): Boolean = when (value) {
         is JSONObject ->
-            value.has("_redacted") || value.has("redacted") ||
+            value.has("_redacted") ||
+                (value.has("redacted") && value.length() == 1) ||
                 (value.has("_note") && value.has("_fields"))
         is String -> {
             val parsed = runCatching { JSONObject(value) }.getOrNull()
@@ -338,12 +361,22 @@ internal object AgentConversationCodec {
                         if (keptCalls.length() == 0 && message.content.isBlank() && message.contentJson.isBlank()) {
                             continue
                         }
-                        kept += message.copy(toolCallsJson = keptCalls.toString())
+                        kept += message.copy(toolCallsJson = if (keptCalls.length() == 0) "" else keptCalls.toString())
                         continue
                     }
                 }
             }
-            if (message.role == "tool" && message.toolCallId in removedCallIds) continue
+            if (message.role == "tool" && message.toolCallId in removedCallIds) {
+                val code = rejectedErrorCode(message.content)
+                if (code != null) {
+                    kept += message.copy(
+                        role = "assistant",
+                        content = "[工具调用被拒：$code，请重新生成完整参数后重试]",
+                        toolCallId = "",
+                    )
+                }
+                continue
+            }
             kept += message
         }
         return kept
@@ -378,12 +411,16 @@ internal object AgentConversationCodec {
                 }
                 if (removedAny) {
                     if (kept.length() == 0) {
-                        return message.copy(
-                            content = "[敏感工具调用已省略，可重新调用工具]",
-                            contentJson = "",
-                            toolCallsJson = "",
-                            reasoningContent = "",
-                        )
+                        return if (message.content.isNotBlank() || message.contentJson.isNotBlank()) {
+                            message.copy(toolCallsJson = "")
+                        } else {
+                            message.copy(
+                                content = "[敏感工具调用已省略，可重新调用工具]",
+                                contentJson = "",
+                                toolCallsJson = "",
+                                reasoningContent = "",
+                            )
+                        }
                     }
                     return message.copy(toolCallsJson = kept.toString())
                 }

@@ -144,6 +144,80 @@ class AgentConversationCodecTest {
     }
 
     @Test
+    fun prunedMessageLeavesNoEmptyToolCallsKey() {
+        // assistant 有正文 + 全敏感调用：prune 后不得留下 "tool_calls":[] 空数组（严格端点可能拒绝）。
+        val assistant = AgentConversationCodec.durableMessage(
+            JSONObject().put("role", "assistant").put("content", "我来更新记忆。")
+                .put("tool_calls", JSONArray().put(
+                    JSONObject().put("id", "call-1").put("type", "function")
+                        .put("function", JSONObject().put("name", "memory_write")
+                            .put("arguments", AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER)))),
+        )
+        val pruned = AgentConversationCodec.pruneSensitiveToolCalls(listOf(assistant))
+        assertEquals(1, pruned.size)
+        assertEquals("正文保留", "我来更新记忆。", pruned[0].content)
+        assertEquals("tool_calls 不留空数组", "", pruned[0].toolCallsJson)
+        val json = AgentConversationCodec.toJsonObject(pruned[0])
+        assertTrue("请求里不得出现 tool_calls 键", !json.has("tool_calls"))
+    }
+
+    @Test
+    fun multiKeyRedactedPayloadIsNotTreatedAsPlaceholder() {
+        // 与 AgentToolCallValidator.isRedactedPayload 口径收敛：单键才是占位，
+        // 多键（redacted 混入真实字段）视为真参数，不被当占位摘除。
+        val multiKey = """{"redacted":true,"mode":"append"}"""
+        assertTrue(!AgentConversationCodec.isRedactedArgumentsValue(JSONObject(multiKey)))
+        val assistant = AgentConversationCodec.durableMessage(
+            JSONObject().put("role", "assistant").put("content", JSONObject.NULL)
+                .put("tool_calls", JSONArray().put(
+                    JSONObject().put("id", "call-1").put("type", "function")
+                        .put("function", JSONObject().put("name", "web_search").put("arguments", multiKey)))),
+        )
+        val pruned = AgentConversationCodec.pruneSensitiveToolCalls(listOf(assistant))
+        assertEquals("多键载荷不得被当占位摘除", 1, pruned.size)
+    }
+
+    @Test
+    fun historyProjectionKeepsContentForAllSensitiveCalls() {
+        // 与 prune 语义对齐：全敏感 + 有正文 → 保留正文只清骨架，不替换叙述。
+        val assistant = AgentConversationCodec.durableMessage(
+            JSONObject().put("role", "assistant").put("content", "我已经调用工具处理过了。")
+                .put("tool_calls", JSONArray().put(
+                    JSONObject().put("id", "call-1").put("type", "function")
+                        .put("function", JSONObject().put("name", "memory_write")
+                            .put("arguments", AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER)))),
+        )
+        val projected = AgentConversationCodec.projectForHistoryRead(assistant)
+        assertEquals("正文不得被替换", "我已经调用工具处理过了。", projected.content)
+        assertEquals("骨架清除", "", projected.toolCallsJson)
+    }
+
+    @Test
+    fun rejectedResultBecomesGuidanceEventAcrossTurns() {
+        // 分发层拒绝（TRUNCATED_TOOL_CALL）的结果是系统文案、零敏感：脱敏层保留，
+        // prune 转成文字事件，模型跨回合仍能看到「上次被拒、错误码为何」。
+        val rejectedResult = """{"ok":false,"code":"TRUNCATED_TOOL_CALL","message":"输出被截断，调用未执行"}"""
+        val assistantJson = JSONObject().put("role", "assistant").put("content", JSONObject.NULL)
+            .put("tool_calls", JSONArray().put(
+                JSONObject().put("id", "call-1").put("type", "function")
+                    .put("function", JSONObject().put("name", "set_device_state")
+                        .put("arguments", """{"target":"location","enabled":true}"""))))
+        val resultJson = JSONObject().put("role", "tool").put("tool_call_id", "call-1").put("content", rejectedResult)
+        val transcript = AgentConversationCodec.transcript(
+            JSONArray().put(assistantJson).put(resultJson), 0, setOf("call-1"),
+        )
+        val resultText = transcript.first { it.role == "tool" }.content
+        assertTrue("拒绝结果应保留错误码: $resultText", resultText.contains("TRUNCATED_TOOL_CALL"))
+        assertTrue("拒绝结果不含敏感参数", !resultText.contains("location"))
+
+        val pruned = AgentConversationCodec.pruneSensitiveToolCalls(transcript)
+        assertTrue("应有文字事件", pruned.any {
+            it.role == "assistant" && it.content.contains("TRUNCATED_TOOL_CALL")
+        })
+        assertTrue("骨架不得残留", pruned.none { it.content.contains("location") })
+    }
+
+    @Test
     fun redactedArgumentsPlaceholderIsPlainTextNotJson() {
         // 占位若长得像参数（旧形态 {"redacted":true} 是合法 JSON），弱模型会照抄成重放
         // （上游 Issue #323）；新占位必须是纯文本，让模型一眼识别为占位而非格式范例。
