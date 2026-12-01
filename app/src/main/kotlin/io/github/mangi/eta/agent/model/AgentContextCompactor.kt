@@ -66,7 +66,7 @@ internal class AgentContextCompactor(
                 AppStrings.get(R.string.compactor_err_no_history, "没有可压缩的历史内容。"),
             )
         }
-        val safe = durable.map { message ->
+        val safe = AgentConversationCodec.pruneSensitiveToolCalls(durable.map { message ->
             val text = if (message.contentJson.isNotBlank()) {
                 val parsed = runCatching { JSONTokener(message.contentJson).nextValue() }.getOrNull()
                 if (parsed is JSONArray) {
@@ -87,10 +87,25 @@ internal class AgentContextCompactor(
                 message.content
             }
             message.copy(content = text, contentJson = "", reasoningContent = "")
+        })
+
+        // 被折叠段内含敏感调用（名单工具或动态标记）时禁用缓存复用分支：
+        // mainPrefixMessages 用原始 messages 构造，会把未脱敏的敏感参数与结果带进摘要请求。
+        val hasSensitiveCalls = (0 until source.length()).any { index ->
+            val calls = source.optJSONObject(index)?.optJSONArray("tool_calls") ?: return@any false
+            (0 until calls.length()).any { callIndex ->
+                val call = calls.optJSONObject(callIndex) ?: return@any false
+                call.optString("id") in sensitiveIds ||
+                    AgentSensitiveToolPolicy.isSensitive(
+                        call.optJSONObject("function")?.optString("name").orEmpty(),
+                    )
+            }
         }
 
         // 沿用当前会话前缀与工具目录发起摘要请求以复用缓存；不投影屏幕上下文与待消费截图。
-        val mainPrefixMessages = if (enableCacheReuse) {
+        // 被折叠段含敏感调用时禁用缓存复用：mainPrefixMessages 用原始 messages 构造，
+        // 会把未脱敏的敏感参数与结果带进摘要请求。
+        val mainPrefixMessages = if (enableCacheReuse && !hasSensitiveCalls) {
             val rawPrefix = buildList {
                 for (index in 0 until systemCount) {
                     add(stripScreenContext(messages[index]))

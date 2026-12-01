@@ -461,6 +461,68 @@ internal object AgentConversationCodec {
         return kept
     }
 
+    /**
+     * conversation_history 出口投影：敏感调用骨架不得在历史查询里重新暴露。
+     *
+     * 含敏感调用（名单工具或已脱敏占位参数）的 assistant 消息转为纯文字事件——
+     * 消息条目数保持不变，分页 message_index / offset / query 续读不受影响；
+     * 结果消息的 content 在 transcript 脱敏后本就是省略文案，无需再投影。
+     */
+    fun projectForHistoryRead(
+        message: AgentModelClient.ConversationMessage,
+    ): AgentModelClient.ConversationMessage {
+        if (message.role == "assistant" && message.toolCallsJson.isNotBlank()) {
+            val calls = runCatching { JSONArray(message.toolCallsJson) }.getOrNull()
+            if (calls != null) {
+                val kept = JSONArray()
+                var removedAny = false
+                for (index in 0 until calls.length()) {
+                    val call = calls.optJSONObject(index) ?: continue
+                    val function = call.optJSONObject("function")
+                    val name = function?.optString("name").orEmpty()
+                    if (AgentSensitiveToolPolicy.isSensitive(name) ||
+                        isRedactedArgumentsValue(function?.opt("arguments"))
+                    ) {
+                        removedAny = true
+                    } else {
+                        kept.put(call)
+                    }
+                }
+                if (removedAny) {
+                    if (kept.length() == 0) {
+                        return message.copy(
+                            content = "[敏感工具调用已省略，可重新调用工具]",
+                            contentJson = "",
+                            toolCallsJson = "",
+                            reasoningContent = "",
+                        )
+                    }
+                    return message.copy(toolCallsJson = kept.toString())
+                }
+            }
+        }
+        return message
+    }
+
+    fun durableMessage(message: JSONObject): AgentModelClient.ConversationMessage =
+        sanitizeMessage(fromJsonObject(message))
+
+    fun encodedSize(messages: List<AgentModelClient.ConversationMessage>): Int =
+        json.encodeToString(messages).length
+
+    private fun sanitizeMessage(
+        message: AgentModelClient.ConversationMessage,
+    ): AgentModelClient.ConversationMessage =
+        message.copy(
+            role = message.role,
+            content = message.content,
+            contentJson = sanitizeContentJson(message.contentJson),
+            toolCallId = message.toolCallId,
+            reasoningContent = message.reasoningContent,
+            toolCallsJson = sanitizeToolCallsJson(message.toolCallsJson),
+        )
+
+    /** 防止生图工具调用误传内联 data URL 或原始本地文件路径落入持久 transcript。 */
     private fun sanitizeToolCallsJson(raw: String): String {
         if (raw.isBlank() || !raw.contains("generate_image")) return raw
         val array = runCatching { JSONArray(raw) }.getOrNull() ?: return raw

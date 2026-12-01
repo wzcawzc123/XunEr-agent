@@ -95,6 +95,55 @@ class AgentConversationCodecTest {
     }
 
     @Test
+    fun dynamicallySensitiveSetDeviceStateIsPrunedByPlaceholder() {
+        // set_device_state 不在 AgentSensitiveToolPolicy 名单，但执行路径会标
+        // ToolResult(sensitive=true)（AgentLocalTools 的 DEVICE_SENSITIVE_ACTION 判定）→
+        // transcript 已脱敏。prune 必须靠「已脱敏的 arguments 占位」识别它，仅按名字判会残留骨架。
+        val assistant = AgentConversationCodec.durableMessage(
+            JSONObject()
+                .put("role", "assistant")
+                .put("content", JSONObject.NULL)
+                .put(
+                    "tool_calls",
+                    JSONArray().put(
+                        JSONObject().put("id", "call-dev").put("type", "function")
+                            .put(
+                                "function",
+                                JSONObject().put("name", "set_device_state")
+                                    .put("arguments", AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER),
+                            )
+                    )
+                )
+        )
+        val result = AgentConversationCodec.durableMessage(
+            JSONObject().put("role", "tool").put("tool_call_id", "call-dev")
+                .put("content", "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]")
+        )
+
+        val pruned = AgentConversationCodec.pruneSensitiveToolCalls(listOf(assistant, result))
+
+        assertTrue("动态敏感调用与其结果都应消失", pruned.isEmpty())
+    }
+
+    @Test
+    fun emptyOrMissingArgumentsToolCallsAreNotPruned() {
+        // 不能因 arguments 缺失或为空对象而误删正常的无参工具。
+        listOf(
+            JSONObject().put("id", "call-1").put("type", "function")
+                .put("function", JSONObject().put("name", "device_status").put("arguments", "{}")),
+            JSONObject().put("id", "call-2").put("type", "function")
+                .put("function", JSONObject().put("name", "device_status")),
+        ).forEach { call ->
+            val assistant = AgentConversationCodec.durableMessage(
+                JSONObject().put("role", "assistant").put("content", JSONObject.NULL)
+                    .put("tool_calls", JSONArray().put(call))
+            )
+            val pruned = AgentConversationCodec.pruneSensitiveToolCalls(listOf(assistant))
+            assertEquals("空参数调用 ${call.getString("id")} 不得被误删", 1, pruned.size)
+        }
+    }
+
+    @Test
     fun redactedArgumentsPlaceholderIsPlainTextNotJson() {
         // 占位若长得像参数（旧形态 {"redacted":true} 是合法 JSON），弱模型会照抄成重放
         // （上游 Issue #323）；新占位必须是纯文本，让模型一眼识别为占位而非格式范例。

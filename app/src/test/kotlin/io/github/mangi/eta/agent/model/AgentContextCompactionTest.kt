@@ -56,6 +56,91 @@ class AgentContextCompactionTest {
         assertTrue(AssistantScreenContextProjection.project(compacted).toString().contains("PRIVATE_AUTOMATIC_SCREEN_CONTENT"))
     }
 
+    @Test
+    fun sensitiveCallsDisableCacheReuseAndNeverReachCompactionInput() {
+        // enableCacheReuse=true（AgentLoop 默认）+ 折叠段含敏感调用：缓存复用分支必须禁用，
+        // 原始参数/结果不得进入摘要请求，也不得进入持久化摘要。自动压缩与手动压缩
+        // 共用 compactWithOutcome 入口，此处覆盖两者共通的安全投影。
+        val messages = sensitiveMemoryHistory("SECRET_ARG", "SECRET_RESULT")
+        val compacted = AgentContextCompactor(config, provider { request, _ ->
+            val body = request.messages.toString()
+            assertFalse("原始敏感参数不得进摘要请求", body.contains("SECRET_ARG"))
+            assertFalse("原始敏感结果不得进摘要请求", body.contains("SECRET_RESULT"))
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = true).compact(messages, 1, setOf("call-s"))
+        val persisted = AgentConversationCodec.encodeTranscriptForStorage(
+            AgentConversationCodec.transcript(compacted, 1),
+        )
+        assertFalse("原始敏感参数不得进持久化摘要", persisted.contains("SECRET_ARG"))
+        assertFalse("原始敏感结果不得进持久化摘要", persisted.contains("SECRET_RESULT"))
+    }
+
+    @Test
+    fun sensitiveCallsAreSafeWithCacheReuseDisabled() {
+        val messages = sensitiveMemoryHistory("SECRET_ARG", "SECRET_RESULT")
+        val compacted = AgentContextCompactor(config, provider { request, _ ->
+            val body = request.messages.toString()
+            assertFalse(body.contains("SECRET_ARG"))
+            assertFalse(body.contains("SECRET_RESULT"))
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = false).compact(messages, 1, setOf("call-s"))
+        val persisted = AgentConversationCodec.encodeTranscriptForStorage(
+            AgentConversationCodec.transcript(compacted, 1),
+        )
+        assertFalse(persisted.contains("SECRET_ARG"))
+        assertFalse(persisted.contains("SECRET_RESULT"))
+    }
+
+    @Test
+    fun cacheReuseStillWorksWithoutSensitiveCalls() {
+        // 无敏感调用时缓存复用分支保持原行为（前缀投影不被误杀）。
+        val messages = jsonHistory()
+        messages.put(AgentConversationCodec.userTextMessage("最新问题"))
+        var sawRequest = false
+        AgentContextCompactor(config, provider { request, _ ->
+            sawRequest = true
+            assertTrue("缓存复用分支应保留历史前缀", request.messages.length() >= 3)
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = true).compact(messages, 1, emptySet())
+        assertTrue(sawRequest)
+    }
+
+    @Test
+    fun dynamicallySensitiveSetDeviceStateIsCompactedSafely() {
+        // set_device_state 不在 AgentSensitiveToolPolicy 名单，靠 sensitiveIds 动态标记；
+        // 折叠段内出现时同样禁用缓存复用并安全投影。
+        val messages = jsonHistory()
+        messages.put(JSONObject().put("role", "assistant").put("content", JSONObject.NULL)
+            .put("tool_calls", JSONArray().put(JSONObject().put("id", "call-dev").put("type", "function")
+                .put("function", JSONObject().put("name", "set_device_state")
+                    .put("arguments", """{"target":"location","enabled":true}""")))))
+        messages.put(JSONObject().put("role", "tool").put("tool_call_id", "call-dev")
+            .put("content", """{"ok":true,"detail":"SECRET_DEV_RESULT"}"""))
+        messages.put(AgentConversationCodec.userTextMessage("最新问题"))
+        val compacted = AgentContextCompactor(config, provider { request, _ ->
+            val body = request.messages.toString()
+            assertFalse("动态敏感工具的原始参数不得进摘要请求", body.contains("location"))
+            assertFalse("动态敏感工具的原始结果不得进摘要请求", body.contains("SECRET_DEV_RESULT"))
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = true).compact(messages, 1, setOf("call-dev"))
+        val persisted = AgentConversationCodec.encodeTranscriptForStorage(
+            AgentConversationCodec.transcript(compacted, 1),
+        )
+        assertFalse(persisted.contains("SECRET_DEV_RESULT"))
+    }
+
+    private fun sensitiveMemoryHistory(secretArg: String, secretResult: String, id: String = "call-s"): JSONArray {
+        val messages = jsonHistory()
+        messages.put(JSONObject().put("role", "assistant").put("content", JSONObject.NULL)
+            .put("tool_calls", JSONArray().put(JSONObject().put("id", id).put("type", "function")
+                .put("function", JSONObject().put("name", "memory_write")
+                    .put("arguments", """{"mode":"append","revision":"${"a".repeat(64)}","content":"$secretArg"}""")))))
+        messages.put(JSONObject().put("role", "tool").put("tool_call_id", id)
+            .put("content", """{"ok":true,"note":"$secretResult"}"""))
+        messages.put(AgentConversationCodec.userTextMessage("最新问题"))
+        return messages
+    }
+
     private val config = AgentModelClient.ModelConfig(
         baseUrl = "https://example.invalid",
         apiKey = "fixture",
