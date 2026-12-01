@@ -452,6 +452,85 @@ class AgentToolCallValidatorTest {
         assertTrue("应点破串台：$message", message.orEmpty().contains("terminal_job"))
     }
 
+    @Test
+    fun productionRedactedShapeIsGuidedInsteadOfReportedAsMissingField() {
+        // 生产脱敏形状（AgentConversationCodec 写入方）：arguments 被整体替换成 {"redacted":true}。
+        // 旧检测只认 _redacted/_note/_fields，模型重放这个形状时命不中专属引导、被误报缺字段。
+        val validator = validator(
+            JSONObject("""{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}""")
+        )
+        val redacted = call("""{"redacted":true}""")
+
+        val message = validator.validate(redacted)
+
+        org.junit.Assert.assertNotNull(message)
+        org.junit.Assert.assertTrue(message!!.contains("脱敏占位"))
+        org.junit.Assert.assertTrue(message.contains("重新"))
+        org.junit.Assert.assertFalse(message.contains("缺少必填字段"))
+        org.junit.Assert.assertTrue(validator.isRedactedReplay(redacted))
+        org.junit.Assert.assertEquals(message, validator.validateArguments(redacted))
+        // 普通参数与 redacted:false 不是脱敏占位
+        org.junit.Assert.assertFalse(
+            validator.isRedactedReplay(call("""{"redacted":false,"path":"\/sdcard\/a.png"}"""))
+        )
+    }
+
+    @Test
+    fun validateDeclaredGivesRetiredToolGuidanceAndNullForUnknownNames() {
+        // validateDeclared 此前对未声明名字一律 return null，validate() 里的退役工具
+        // 迁移指引（run_command→terminal）永远走不到。现在退役名直接给迁移指引，
+        // 非退役未知名保持 null，交给派发报 UNKNOWN_TOOL。
+        val validator = validator(JSONObject("""{"type":"object"}"""))
+
+        val guided = validator.validateDeclared(
+            AgentModelClient.ToolCall(id = "call-1", name = "run_command", argumentsJson = """{"command":"id"}""")
+        )
+        assertNotNull("退役名必须给出迁移指引", guided)
+        assertTrue("须给出迁移目标 terminal", guided!!.contains("terminal"))
+
+        assertNull(
+            validator.validateDeclared(
+                AgentModelClient.ToolCall(id = "call-2", name = "nonexistent_xyz", argumentsJson = "{}")
+            )
+        )
+    }
+
+    @Test
+    fun nestedExtraFieldGuidancePointsOutTopLevelScope() {
+        // 嵌套对象里的额外字段报错也附「合法字段」清单，但列的是顶层字段——
+        // 不点明层级的话，模型会拿着顶层字段清单去嵌套对象里瞎试。
+        val validator = validator(
+            JSONObject(
+                """
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {"type": "string"},
+                    "config": {
+                      "type": "object",
+                      "properties": {"mode": {"type": "string"}},
+                      "additionalProperties": false
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val nested = validator.validate(call("""{"config":{"bogus":1}}"""))
+        assertNotNull("嵌套多余字段必须被拒绝", nested)
+        assertTrue("应保留嵌套路径：$nested", nested!!.contains("arguments.config"))
+        assertTrue("应点明以上是顶层字段：$nested", nested.contains("顶层字段"))
+        assertTrue("应提示报错在嵌套对象内：$nested", nested.contains("嵌套"))
+
+        // 顶层的额外字段报错不带嵌套提示（保持原有文案）
+        val top = validator.validate(call("""{"top_extra":1}"""))
+        assertNotNull(top)
+        assertTrue(top!!.contains("test_tool 接受的字段"))
+        assertFalse("顶层报错不应带嵌套提示：$top", top.contains("嵌套"))
+    }
+
     private fun validator(parameters: JSONObject): AgentToolCallValidator =
         AgentToolCallValidator(
             JSONArray().put(
