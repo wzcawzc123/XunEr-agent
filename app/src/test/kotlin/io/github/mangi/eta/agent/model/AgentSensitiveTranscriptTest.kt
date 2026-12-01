@@ -61,7 +61,10 @@ class AgentSensitiveTranscriptTest {
 
         assertFalse(encoded.contains("敏感值"))
         assertFalse(encoded.contains("secret-value"))
-        assertTrue(encoded.contains("redacted"))
+        assertTrue(
+            "参数应被脱敏占位替换",
+            encoded.contains(AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER),
+        )
         assertTrue(encoded.contains("未写入持久会话"))
     }
 }
