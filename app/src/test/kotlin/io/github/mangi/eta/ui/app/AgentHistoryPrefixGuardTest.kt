@@ -5,6 +5,7 @@ import io.github.mangi.eta.ui.state.estimateHistoryTokens
 import io.github.mangi.eta.ui.state.textTokens
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -68,6 +69,37 @@ class AgentHistoryPrefixGuardTest {
             0,
             estimateHistoryTokens(listOf(AgentModelClient.ConversationMessage(role = "user"))),
         )
+    }
+
+    @Test
+    fun toolCallsAndContentJsonCountTowardEstimate() {
+        // 大参数／大结果消息的体积都在 toolCallsJson／contentJson 里，必须按与
+        // content 相同口径计入——漏算会让前缀被低估，装不下的必败请求反而被放行。
+        val toolCallsJson = """[{"function":{"name":"terminal","arguments":"${"x".repeat(3_000)}"}}]"""
+        val contentJson = """[{"type":"text","text":"${"y".repeat(3_000)}"}]"""
+        val message = AgentModelClient.ConversationMessage(
+            role = "assistant",
+            toolCallsJson = toolCallsJson,
+            contentJson = contentJson,
+        )
+
+        assertEquals(
+            textTokens(toolCallsJson) + textTokens(contentJson),
+            estimateHistoryTokens(listOf(message)),
+        )
+    }
+
+    @Test
+    fun largeToolCallsJsonAloneTripsGuardThreshold() {
+        // 纯 toolCallsJson 的大消息此前估算为 0，前缀守卫形同虚设。
+        val arguments = "x".repeat(380_000) // ASCII 3 字 ≈ 1 token → ≈ 126.7k token
+        val message = AgentModelClient.ConversationMessage(
+            role = "assistant",
+            toolCallsJson = """[{"function":{"name":"write_file","arguments":"$arguments"}}]""",
+        )
+        val estimate = estimateHistoryTokens(listOf(message))
+        val threshold = (guardContextWindow(bound = null, global = null) * 0.95).toInt()
+        assertTrue("估算 $estimate 应达到拦截阈值 $threshold", estimate >= threshold)
     }
 
     /**

@@ -1914,9 +1914,10 @@ internal class AgentAppState(
             return
         }
         // 编辑重发：前缀历史已接近窗口上限时直接拦截。这类请求发出去必然被 Provider 拒绝，
-        // 白烧一次失败 + 重试退避，用户还以为是网络问题。
+        // 白烧一次失败 + 重试退避，用户还以为是网络问题。拦截后退出编辑态但保留正在编辑的
+        // 文本（keepCurrentInput），用户改短后可直接重发，不用重新翻历史。
         if (editBoundary != null && guardHistoryPrefix(editBoundary.historyPrefix, "编辑重发")) {
-            cancelMessageEdit()
+            cancelMessageEdit(keepCurrentInput = true)
             return
         }
 
@@ -2182,16 +2183,13 @@ internal class AgentAppState(
         if (boundary.contextWasCompacted) showCompactedRevisionNotice()
     }
 
-    fun cancelMessageEdit() {
+    /**
+     * 退出编辑态。前缀拦截时传 [keepCurrentInput]：用户刚编辑的文本留在输入框
+     * （改短后可直接重发），不恢复成进入编辑前的草稿。
+     */
+    fun cancelMessageEdit(keepCurrentInput: Boolean = false) {
         val edit = homeState.messageEdit ?: return
-        updateCurrentConversation(
-            homeState.copy(
-                input = edit.previousInput,
-                pendingImages = edit.previousImages,
-                pendingFileReferences = edit.previousFileReferences,
-                messageEdit = null,
-            )
-        )
+        updateCurrentConversation(editCancelState(homeState, edit, keepCurrentInput))
     }
 
     fun messageRevisionImpact(messageId: String): MessageRevisionImpact? =
@@ -3062,7 +3060,29 @@ private fun agentBooleanForUi(key: String): Boolean {
 }
 
 /**
- * 轻量 token 估算（只看正文与推理内容，不含 tools 与结构开销）。
+ * 退出编辑态的界面状态。
+ *
+ * [keepCurrentInput]=true（前缀拦截路径）：用户刚编辑的文本留在输入框里，
+ * 改短后可直接重发；否则恢复进入编辑前的草稿。
+ */
+internal fun editCancelState(
+    state: AgentChatHomeUiState,
+    edit: MessageEditUiState,
+    keepCurrentInput: Boolean,
+): AgentChatHomeUiState =
+    if (keepCurrentInput) {
+        state.copy(messageEdit = null)
+    } else {
+        state.copy(
+            input = edit.previousInput,
+            pendingImages = edit.previousImages,
+            pendingFileReferences = edit.previousFileReferences,
+            messageEdit = null,
+        )
+    }
+
+/**
+ * 轻量 token 估算（只看正文、推理内容与工具调用／结果 JSON，不含 tools 定义与结构开销）。
  *
  * 口径：ASCII 3 字 ≈ 1 token、非 ASCII 1 字 ≈ 1 token。用于「前缀是否已接近窗口上限」的
  * 粗判——宁可略保守，也不引入完整预算模型（那需要 tokenizer，代价远超收益）。
@@ -3072,6 +3092,10 @@ internal fun estimateHistoryTokens(messages: List<AgentModelClient.ConversationM
     for (message in messages) {
         tokens += textTokens(message.content)
         tokens += textTokens(message.reasoningContent)
+        // 大参数／大结果以 JSON 存在 toolCallsJson／contentJson，与正文同等计入——
+        // 漏算会让前缀被低估，装不下必败请求反而被放行。
+        tokens += textTokens(message.toolCallsJson)
+        tokens += textTokens(message.contentJson)
     }
     return tokens
 }
