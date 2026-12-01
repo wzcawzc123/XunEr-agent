@@ -194,6 +194,9 @@ internal class AgentMemoryStore(
     }
 
     fun replaceAll(content: String): AgentMemorySnapshot = synchronized(lock) {
+        val current = snapshotLocked()
+        // 与 mutate 同口径：内容逐字节相同就不写盘，也不记历史快照。
+        if (content == current.content) return@synchronized current
         writeLocked(content)
         snapshotOf(content)
     }
@@ -201,6 +204,10 @@ internal class AgentMemoryStore(
     fun replaceAllIfRevision(content: String, revision: String): AgentMemoryWriteResult = synchronized(lock) {
         val current = snapshotLocked()
         if (current.revision != revision) return@synchronized AgentMemoryWriteResult.Conflict(current)
+        // 同内容短路：不写盘、不新增历史快照，避免重复留档。
+        if (content == current.content) {
+            return@synchronized AgentMemoryWriteResult.Success(current, changed = false)
+        }
         writeLocked(content)
         AgentMemoryWriteResult.Success(snapshotOf(content))
     }

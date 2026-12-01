@@ -49,10 +49,22 @@ class AgentToolOutputCompactorTest {
 
     @Test
     fun omissionMarkerReportsApproximateLineCount() {
+        // 9999 行、每行以 \n 结尾：末尾换行只是上一行的终止符，不另起一行。
+        // 旧实现按「换行数 + 1」在这里会多报成「共约 10000 行」。
         val content = buildString {
             repeat(9_999) { append("line $it\n") }
         }
         val compacted = AgentToolOutputCompactor.compact(content)
+        assertTrue(compacted.contains("共约 9999 行"))
+        assertFalse(compacted.contains("共约 10000 行"))
+    }
+
+    @Test
+    fun lineCountStillCountsLastLineWithoutTrailingNewline() {
+        // 末尾不带换行时最后一行也是一行：9999 行 "line" + 1 行 "tail" = 10000 行。
+        val content = "line\n".repeat(9_999) + "tail"
+        val compacted = AgentToolOutputCompactor.compact(content)
         assertTrue(compacted.contains("共约 10000 行"))
+        assertFalse(compacted.contains("共约 10001 行"))
     }
 }
