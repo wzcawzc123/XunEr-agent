@@ -401,7 +401,11 @@ internal class AgentLoop(
                     // L0 入口压缩：结果在进历史前就瘦身，不改写已有消息 → 前缀缓存零影响。
                     // 埋点：压缩发生时记录前后长度。没有它就无法证明这个功能实际触发过、省了多少。
                     val raw = outcome.result.content
-                    val compacted = AgentToolOutputCompactor.compact(raw)
+                    val compacted = if (outcome.call.name in MEMORY_READ_RESULT_TOOLS) {
+                        raw
+                    } else {
+                        AgentToolOutputCompactor.compact(raw)
+                    }
                     if (compacted.length != raw.length) {
                         AndroidAgentLogger.info(
                             "l0_compact tool=${outcome.call.name} ${raw.length}->${compacted.length}",
@@ -1091,6 +1095,7 @@ internal class AgentLoop(
 }
 
 /** 连续多少次完全相同的调用才提醒（3 次：1 次可能是巧合，2 次可能还在等状态）。 */
+private val MEMORY_READ_RESULT_TOOLS = setOf("memory_get", "character_memory_get")
 private const val REPEAT_NUDGE_THRESHOLD = 3
 
 private const val REPEAT_TOOL_NUDGE =

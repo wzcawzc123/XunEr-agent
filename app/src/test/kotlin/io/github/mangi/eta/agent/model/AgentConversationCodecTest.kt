@@ -218,6 +218,19 @@ class AgentConversationCodecTest {
     }
 
     @Test
+    fun rejectedErrorCodeCoversDispatchGatesButNotExecutionFailures() {
+        listOf("ROOT_REQUIRED", "MCP_CALL_FAILED", "UNKNOWN_TOOL", "DISPLAY_UNAVAILABLE",
+            "CALENDAR_PERMISSION_REQUIRED", "NOTIFICATION_ACCESS_REQUIRED", "APP_USAGE_ACCESS_REQUIRED",
+            "ENTRY_SURFACE_NOT_READY", "LSPOSED_REQUIRED", "TERMINAL_TOOLS_DISABLED", "UNKNOWN_MCP_TOOL").forEach {
+            assertEquals(it, AgentConversationCodec.rejectedErrorCode("""{"ok":false,"code":"$it","message":"系统文案"}"""))
+        }
+        listOf("INVALID_ARGUMENT", "TOOL_ERROR", "CANCELLED", "FILE_CHANGED", "OBSERVATION_FAILED").forEach {
+            assertNull("执行失败不得放行", AgentConversationCodec.rejectedErrorCode("""{"ok":false,"code":"$it","message":"可能含参数回显"}"""))
+        }
+        assertNull("成功结果不是拒绝", AgentConversationCodec.rejectedErrorCode("""{"ok":true}"""))
+    }
+
+    @Test
     fun redactedArgumentsPlaceholderIsPlainTextNotJson() {
         // 占位若长得像参数（旧形态 {"redacted":true} 是合法 JSON），弱模型会照抄成重放
         // （上游 Issue #323）；新占位必须是纯文本，让模型一眼识别为占位而非格式范例。

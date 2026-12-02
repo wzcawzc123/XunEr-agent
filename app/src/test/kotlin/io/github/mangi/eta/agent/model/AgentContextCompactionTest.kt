@@ -589,7 +589,7 @@ class AgentContextCompactionTest {
                         ),
                     ),
                 )
-                response("已归档此前历史与工具结果。\n关键实体与线索：get_current_context")
+                response("已归档此前历史与工具结果。\n关键实体与线索：device_status")
             } else if (round++ == 0) {
                 emit(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 45_000, cachedTokens = 40_000)))
                 ProviderResponse(
