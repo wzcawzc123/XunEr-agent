@@ -27,6 +27,7 @@ import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
+import io.github.mangi.eta.agent.model.provider.providerMessageText
 import io.github.mangi.eta.core.AndroidAgentLogger
 
 /**
@@ -96,6 +97,7 @@ internal class AgentLoop(
      * 出现工具进展即复位——跨越正常回合累计会把「偶发空回合」误判成顽固故障。
      */
     private var emptyRoundStreak = 0
+    private var autoContinueRounds = 0
     private var pendingEmptyRoundNudge: String? = null
     private val context = AgentContextSession(
         config, messages, systemCount, operationId, provider, runController,
@@ -353,8 +355,15 @@ internal class AgentLoop(
             if (toolCalls.isNotEmpty()) {
                 // 工具跑出了实际进展：空回合计数复位，避免跨越正常回合累计。
                 emptyRoundStreak = 0
+                autoContinueRounds = 0
                 val outcomes = executeToolBatch(round, toolCalls, providerResponse.stopReason)
-                outcomes.forEach { outcome ->
+                // 方案 A：用量元信息只挂在「最后一个非 memory_get 的工具结果」末尾，一次性写入。
+                // memory_get 刚做过 L0 豁免以完整返回，不能被元信息污染。
+                // tool_result 进入 messages 后不再改动 → 前缀稳定，对 DeepSeek/OpenAI 前缀匹配与
+                // Anthropic cache_control 断点前移均安全（已发送内容不变是所有前缀缓存的共同前提）。
+                val usageGauge = context.usageGauge()
+                val usageTargetIndex = outcomes.indexOfLast { it.call.name !in MEMORY_READ_RESULT_TOOLS }
+                outcomes.forEachIndexed { index, outcome ->
                     collectLocalWebSources(outcome)
                     // L0 入口压缩：结果在进历史前就瘦身，不改写已有消息 → 前缀缓存零影响。
                     // 埋点：压缩发生时记录前后长度。没有它就无法证明这个功能实际触发过、省了多少。
@@ -369,10 +378,15 @@ internal class AgentLoop(
                             "l0_compact tool=${outcome.call.name} ${raw.length}->${compacted.length}",
                         )
                     }
+                    val finalContent = if (index == usageTargetIndex && usageGauge != null) {
+                        compacted + "\n\n" + usageGauge
+                    } else {
+                        compacted
+                    }
                     appendMessage(
                         AgentConversationCodec.toolResultMessage(
                             outcome.call,
-                            outcome.result.copy(content = compacted),
+                            outcome.result.copy(content = finalContent),
                         ),
                     )
                 }
@@ -427,6 +441,23 @@ internal class AgentLoop(
                     reasoningContent = reasoningSnapshot(),
                     sensitiveToolCallIds = sensitiveToolCallIds.toSet(),
                 )
+            }
+
+            // 方案 C：收尾拦截——模型说了「下一步/要继续」却不再调工具（tools_json 为空即走到这里），
+            // 而用户明确要求跑到底时，自动注入一条续跑指令再跑一轮，避免「承诺了却收工」。
+            // 仅在用户要求跑到底时启用，且有连续自动续跑上限，防止任务真做完时无限空转。
+            if (purpose.allowsTools && autoContinueRounds < MAX_AUTO_CONTINUE_ROUNDS &&
+                isClosingWithoutAction(content) && userRequestedCompletion()
+            ) {
+                autoContinueRounds += 1
+                AndroidAgentLogger.info("auto_continue round=$round n=$autoContinueRounds")
+                appendMessageBeforePendingObservation(autoContinueMessage())
+                context.userAppended()
+                turnMetrics.reset()
+                fetchedWebSources.clear()
+                searchedWebSources.clear()
+                round += 1
+                continue
             }
 
             publishTranscript()
@@ -550,6 +581,33 @@ internal class AgentLoop(
         AgentConversationCodec.userTextMessage(steeringPrompt(supplement))
             .put("_eta_message_id", "user-$operationId-supplement-${++supplementIndex}")
             .put("_eta_steering", true)
+
+    /**
+     * 收尾拦截的续跑指令：模型承诺了「下一步/要继续」却不再调工具时注入，把控制权推回工具循环。
+     * 复用 steering 的消息形态，但不标记 _eta_steering，避免被当作用户插话而干扰 steering 语义。
+     */
+    private fun autoContinueMessage(): JSONObject =
+        AgentConversationCodec.userTextMessage(
+            "你刚才的回复里说了要继续或列出了下一步，但没有实际调用任何工具就结束了。" +
+                "请不要停在计划或汇报；继续用工具执行剩余任务，直到全部完成再一次性汇报结果。"
+        ).put("_eta_message_id", "user-$operationId-auto-continue-${++supplementIndex}")
+
+    /** 判定这轮是「承诺要继续、却没有实际动作」的收尾（正文含继续/下一步等，但已无工具调用）。 */
+    private fun isClosingWithoutAction(content: String): Boolean =
+        AgentCompletionGauge.isClosingWithoutAction(content)
+
+    /** 用户最近是否明确要求「一直跑到完成」。只在最近一条真实用户消息里判定，避免把历史指令无限外推。 */
+    private fun userRequestedCompletion(): Boolean {
+        for (index in messages.length() - 1 downTo 0) {
+            val message = messages.optJSONObject(index) ?: continue
+            if (message.optBoolean("_eta_steering")) continue
+            if (message.optString("role") != "user") continue
+            val text = providerMessageText(message.opt("content"))
+            if (text.isBlank()) continue
+            return AgentCompletionGauge.isCompletionDirective(text)
+        }
+        return false
+    }
 
     private fun executeToolBatch(
         round: Int,
@@ -977,6 +1035,9 @@ private const val REPEAT_TOOL_NUDGE =
 
 /** 连续空回合的纠偏上限；用尽后按「没有返回文字」自然收尾，而不是让整次运行失败。 */
 private const val MAX_EMPTY_ROUND_NUDGES = 2
+
+/** 收尾拦截的连续自动续跑上限；超过即认为任务真的做完了，放行收尾，防止无限空转。 */
+private const val MAX_AUTO_CONTINUE_ROUNDS = 2
 
 private const val EMPTY_ROUND_NUDGE =
     "上一轮只产生了思考内容，既没有正文也没有工具调用。" +
