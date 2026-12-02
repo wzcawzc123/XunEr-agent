@@ -67,4 +67,20 @@ class AgentSensitiveTranscriptTest {
         )
         assertTrue(encoded.contains("未写入持久会话"))
     }
+
+    @Test
+    fun clipboardAndContextResultsAreRedactedByName() {
+        listOf("get_clipboard", "get_current_context").forEach { name ->
+            val callJson = JSONObject().put("role", "assistant").put("content", JSONObject.NULL)
+                .put("tool_calls", JSONArray().put(JSONObject().put("id", "c1").put("type", "function")
+                    .put("function", JSONObject().put("name", name).put("arguments", "{}"))))
+            val resultJson = JSONObject().put("role", "tool").put("tool_call_id", "c1")
+                .put("content", "SECRET_CLIPBOARD_PASSWORD_123")
+            val encoded = AgentConversationCodec.transcript(
+                JSONArray().put(callJson).put(resultJson), 0, emptySet(),
+            ).joinToString { it.content + it.toolCallsJson }
+            assertFalse("$name 原始结果不得入历史: $encoded", encoded.contains("SECRET_CLIPBOARD"))
+            assertTrue("$name 应脱敏为省略文案", encoded.contains("未写入持久会话"))
+        }
+    }
 }

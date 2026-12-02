@@ -19,6 +19,8 @@ import org.junit.Test
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
+import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
+import io.github.mangi.eta.data.repository.AgentMemorySnapshot
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
@@ -534,6 +536,51 @@ class AgentModelClientLoopTest {
             val toolStarted = events.filterIsInstance<AgentEvent.ToolStarted>().single()
             assertFalse(toolStarted.argsPreview.contains("rm -"))
         }
+    }
+
+    @Test
+    fun memoryGetResultIsNotCompressedByL0() {
+        val big = "记忆正文段落内容。".repeat(2_000)
+        val midProbe = big.substring(8000, 8100)
+        val memoryContext = AgentMemoryContextBuilder.build(
+            AgentMemorySnapshot(content = "# 核心记忆\n占位内容", revision = "r", byteSize = 100, lineCount = 2),
+            contextWindow = 128_000,
+        )
+        fun toolTextFromNextRequest(provider: ScriptedProvider): String {
+            val messages = provider.requests[1]
+            for (i in messages.length() - 1 downTo 0) {
+                val item = messages.optJSONObject(i) ?: continue
+                if (item.optString("role") == "tool") return item.optString("content")
+            }
+            error("第二轮请求中未找到 tool 结果消息")
+        }
+        val memoryProvider = ScriptedProvider(
+            assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("c1", "memory_get", """{"query":"x"}"""))),
+            assistant(content = "已读取", finishReason = "stop"),
+        )
+        AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "读记忆",
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult(big) },
+            memoryContext = memoryContext,
+            provider = memoryProvider,
+        )
+        val memoryToolText = toolTextFromNextRequest(memoryProvider)
+        assertTrue("memory_get 中段正文不得被裁掉: len=${memoryToolText.length}", memoryToolText.contains(midProbe))
+
+        val terminalProvider = ScriptedProvider(
+            assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("c2", "terminal", """{"command":"x"}"""))),
+            assistant(content = "已执行", finishReason = "stop"),
+        )
+        AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "执行",
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult(big) },
+            provider = terminalProvider,
+        )
+        val terminalToolText = toolTextFromNextRequest(terminalProvider)
+        assertFalse("terminal 结果应照常被 L0 压缩", terminalToolText.contains(midProbe))
+        assertTrue(terminalToolText.length < big.length)
     }
 
     @Test

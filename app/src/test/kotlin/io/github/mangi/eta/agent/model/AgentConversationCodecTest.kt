@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -215,6 +216,19 @@ class AgentConversationCodecTest {
             it.role == "assistant" && it.content.contains("TRUNCATED_TOOL_CALL")
         })
         assertTrue("骨架不得残留", pruned.none { it.content.contains("location") })
+    }
+
+    @Test
+    fun rejectedErrorCodeCoversDispatchGatesButNotExecutionFailures() {
+        listOf("ROOT_REQUIRED", "MCP_CALL_FAILED", "UNKNOWN_TOOL", "DISPLAY_UNAVAILABLE",
+            "CALENDAR_PERMISSION_REQUIRED", "NOTIFICATION_ACCESS_REQUIRED", "APP_USAGE_ACCESS_REQUIRED",
+            "ENTRY_SURFACE_NOT_READY", "LSPOSED_REQUIRED", "TERMINAL_TOOLS_DISABLED", "UNKNOWN_MCP_TOOL").forEach {
+            assertEquals(it, AgentConversationCodec.rejectedErrorCode("""{"ok":false,"code":"$it","message":"系统文案"}"""))
+        }
+        listOf("INVALID_ARGUMENT", "TOOL_ERROR", "CANCELLED", "FILE_CHANGED", "OBSERVATION_FAILED").forEach {
+            assertNull("执行失败不得放行", AgentConversationCodec.rejectedErrorCode("""{"ok":false,"code":"$it","message":"可能含参数回显"}"""))
+        }
+        assertNull("成功结果不是拒绝", AgentConversationCodec.rejectedErrorCode("""{"ok":true}"""))
     }
 
     @Test
