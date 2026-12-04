@@ -64,10 +64,11 @@ internal class ChatDeckMotionState(initialPage: Int, private val lastPage: Int, 
 
     fun dragBy(delta: Float) {
         position = if (looping) position + delta else chatDeckDragPosition(position, delta, lastPage)
-        // 过程刻度：越过半页边界（最近整页变化）即刻振动，就地触发不走状态观察链。
+        // 过程刻度：每次越过半页边界振一次。快速 fling 时单次增量可能跨多页，
+        // 按实际跨过的边界数补发，不让任何一次翻页漏振。
         val nearest = position.roundToInt()
-        if (nearest != dragTickPage) {
-            dragTickPage = nearest
+        while (nearest != dragTickPage) {
+            dragTickPage += if (nearest > dragTickPage) 1 else -1
             dragTick++
             tickHaptic?.invoke()
         }
@@ -115,8 +116,17 @@ internal class ChatDeckMotionState(initialPage: Int, private val lastPage: Int, 
             try {
                 // Draw the spring itself so its overshoot remains visible at the first and last page.
                 val springVelocity = if (looping) velocity * 0.6f else velocity
+                // fling 松手后的翻页过程发生在本动画里——同样按越界补刻度振动，
+                // 与拖动中的手感无缝衔接；先同步 dragTickPage 免误触发。
+                dragTickPage = position.roundToInt()
                 animate(position, next.toFloat(), springVelocity, chatDeckSpring(springVelocity, gentle = looping)) { value, _ ->
                     position = value
+                    val nearest = value.roundToInt()
+                    while (nearest != dragTickPage) {
+                        dragTickPage += if (nearest > dragTickPage) 1 else -1
+                        dragTick++
+                        tickHaptic?.invoke()
+                    }
                 }
                 position = next.toFloat()
                 settledPage = pageAt(next)

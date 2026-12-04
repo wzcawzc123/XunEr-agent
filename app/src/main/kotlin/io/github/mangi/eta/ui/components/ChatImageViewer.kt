@@ -268,14 +268,14 @@ private fun ChatImageViewerOverlay(
             LaunchedEffect(pagerState.currentPage) {
                 previewer.activePage = pagerState.currentPage
             }
-            // 画廊滑动过程刻度振动：拖动经过半页边界即振（offsetFraction 跨 0.5 检测），
-            // 与消息卡片 deck 同款手感与时机，不等翻页动画结束。
+            // 画廊滑动过程刻度振动：拖动经过半页边界即振，快速 fling 跨多页按
+            // 实际跨越边界数补发，与消息卡片 deck 同款手感，不等翻页动画结束。
             val viewerPagerHaptic = LocalHapticFeedback.current
             LaunchedEffect(pagerState) {
                 var lastTickPage = pagerState.currentPage
                 snapshotFlow { pagerState.currentPage }.collect { page ->
-                    if (page != lastTickPage) {
-                        lastTickPage = page
+                    while (page != lastTickPage) {
+                        lastTickPage += if (page > lastTickPage) 1 else -1
                         viewerPagerHaptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
                     }
                 }
