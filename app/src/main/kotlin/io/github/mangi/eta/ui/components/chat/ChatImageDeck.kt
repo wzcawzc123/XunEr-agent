@@ -38,6 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -140,6 +142,19 @@ internal fun ChatImageDeck(
     belowPagerEnd: (@Composable () -> Unit)? = null,
     content: @Composable (page: Int, active: Boolean, captionAlpha: () -> Float, modifier: Modifier) -> Unit,
 ) {
+    // 翻页落定统一振动：滑动回弹、‹ › 箭头、跳页最终都会落在 settledPage 上，
+    // 三处调用方（搜图 deck、多图 deck、回复图组）在此一处全覆盖。
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(state) {
+        var first = true
+        snapshotFlow { state.settledPage }.collect {
+            if (first) {
+                first = false
+                return@collect
+            }
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         // An edge-aligned deck keeps side room so a peeking rear card is not clipped.
         val edgeRoom = when (tileAlignment) {

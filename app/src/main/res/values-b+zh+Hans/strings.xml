@@ -1306,6 +1306,7 @@
   <string name="chat_previous_candidate">上一条候选回复</string>
   <string name="chat_next_candidate">下一条候选回复</string>
   <string name="chat_image_attachment">图片附件</string>
+  <string name="image_card_meta_count">%1$d 张</string>
   <string name="chat_view_image">查看图片</string>
   <string name="reasoning_chip_off">思考</string>
   <string name="reasoning_chip_default">深度思考</string>

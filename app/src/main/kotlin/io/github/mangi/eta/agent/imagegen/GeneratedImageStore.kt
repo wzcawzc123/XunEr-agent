@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.imagegen
 
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -314,6 +315,9 @@ internal object GeneratedImageStore {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, contentUri)
+            // 分享面板的预览缩略图多数读 clipData 而非 EXTRA_STREAM；两边都给，
+            // 才能在系统分享面板里也渲染出图片预览（分享内容本身两种写法都正确）。
+            clipData = ClipData.newUri(appContext.contentResolver, "image", contentUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val chooser = Intent.createChooser(
