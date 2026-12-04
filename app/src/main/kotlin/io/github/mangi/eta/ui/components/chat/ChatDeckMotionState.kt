@@ -20,15 +20,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-/**
- * 拖动过程刻度振动回调。拖动越过半页边界时由 [ChatDeckMotionState.dragBy] 直接调用，
- * 不走状态观察链（snapshotFlow 有协程调度延迟，手感滞后且真机上实测不触发）。
- */
-internal var chatDeckTickHaptic: (() -> Unit)? = null
-
 /** Distances are in pages, and velocities are in pages per second. */
 internal class ChatDeckMotionState(initialPage: Int, private val lastPage: Int, loop: Boolean = false) {
     val looping = loop && lastPage > 0
+
+    /**
+     * 拖动过程刻度振动回调，由宿主 Composable 挂在本实例上（每 deck 独立，
+     * 不用全局变量——列表回收旧 deck 时不能误清新 deck 的回调）。
+     */
+    var tickHaptic: (() -> Unit)? = null
     var position by mutableFloatStateOf(initialPage.toFloat())
         private set
     var settledPage by mutableIntStateOf(initialPage)
@@ -69,7 +69,7 @@ internal class ChatDeckMotionState(initialPage: Int, private val lastPage: Int, 
         if (nearest != dragTickPage) {
             dragTickPage = nearest
             dragTick++
-            chatDeckTickHaptic?.invoke()
+            tickHaptic?.invoke()
         }
     }
 

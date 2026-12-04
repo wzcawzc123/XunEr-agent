@@ -144,10 +144,11 @@ internal fun ChatImageDeck(
 ) {
     // 过程刻度振动：拖动中每越过一页边界即刻振一次（VirtualKey，实体按键手感），
     // 在 dragBy 手势回调内直接触发，跟手无延迟；‹ › 箭头在 ChatDeckPagerArrow 按下即振。
+    // 回调挂在本 deck 的 state 实例上，多 deck 共存互不干扰。
     val haptics = LocalHapticFeedback.current
     DisposableEffect(state) {
-        chatDeckTickHaptic = { haptics.performHapticFeedback(HapticFeedbackType.VirtualKey) }
-        onDispose { chatDeckTickHaptic = null }
+        state.tickHaptic = { haptics.performHapticFeedback(HapticFeedbackType.VirtualKey) }
+        onDispose { state.tickHaptic = null }
     }
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         // An edge-aligned deck keeps side room so a peeking rear card is not clipped.
