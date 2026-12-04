@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -103,7 +104,10 @@ internal fun ImageMessageCard(
             }
     }
 
-    Box(modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)) {
+    Box(
+        modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         Column(
             Modifier
                 .widthIn(max = 320.dp)
@@ -124,13 +128,12 @@ internal fun ImageMessageCard(
                     )
                 } else {
                     // 多图：与搜图卡片一致的牌堆叠压，点任意一张进相册式左右滑。
+                    // 滑动只翻页（onSelected 仅记录落点），点卡片才进预览器。
                     ChatLocalImageDeck(
                         groupId = messageId,
                         pageCount = items.size,
                         showPager = true,
-                        onSelected = { index ->
-                            imagePreviewer?.open(images = paths, initialIndex = index, groupKey = messageId)
-                        },
+                        onSelected = {},
                     ) { page, _, tileModifier ->
                         ImageDisplayTile(
                             path = items[page].filePath,
@@ -216,7 +219,7 @@ private fun imageMetaText(items: List<ImageDisplayPayload.Item>): String {
     }
 }
 
-/** 底部操作行：保存 / 分享，按钮下移不压图。 */
+/** 底部操作行：保存 / 分享，靠右放置，按钮下移不压图。 */
 @Composable
 private fun ImageCardActions(
     onSave: () -> Unit,
@@ -227,6 +230,7 @@ private fun ImageCardActions(
             .fillMaxWidth()
             .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
     ) {
         ImageCardActionButton(
             icon = Icons.Rounded.Download as ImageVector,
