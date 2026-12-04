@@ -13,6 +13,8 @@ import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.web.AgentWebTools
+import io.github.mangi.eta.agent.web.ImageSearch
+import io.github.mangi.eta.agent.web.PixivSearch
 import io.github.mangi.eta.agent.web.WebHttpTransport
 import io.github.mangi.eta.agent.model.AgentToolCallValidator
 import io.github.mangi.eta.agent.media.ModelImageBudget
@@ -319,6 +321,24 @@ internal class AgentLocalTools(
                     textResult(appLaunchTools.openUri(args))
                 }
                 "browser_use" -> browserUse(args, toolCall.id)
+                // 图片搜索（移植自 FvcJier/Eta_FJ）：Pixiv 与通用图源统一入口，
+                // pixiv_search 只是把 source 固定成 pixiv 的别名。
+                ImageSearch.TOOL_NAME, PixivSearch.TOOL_NAME -> {
+                    if (!browserToolsEnabled()) {
+                        textResult(errorResult("BROWSER_TOOLS_DISABLED", "请先启用网页搜索、读取与浏览器工具"))
+                    } else {
+                        ImageSearch.execute(
+                            args = if (toolCall.name == PixivSearch.TOOL_NAME) {
+                                args.put("source", "pixiv")
+                            } else {
+                                args
+                            },
+                            pixivEnabled = true,
+                            transport = WebHttpTransport(AgentHttpClient.client),
+                            webSearch = { webTools.execute("web_search", it) },
+                        )
+                    }
+                }
                 "web_search", "fetch_url" -> {
                     if (!browserToolsEnabled()) textResult(errorResult("BROWSER_TOOLS_DISABLED", "请先启用网页搜索、读取与浏览器工具"))
                     else textResult(webTools.execute(toolCall.name, args))
