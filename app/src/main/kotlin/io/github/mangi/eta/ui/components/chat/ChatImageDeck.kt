@@ -142,18 +142,12 @@ internal fun ChatImageDeck(
     belowPagerEnd: (@Composable () -> Unit)? = null,
     content: @Composable (page: Int, active: Boolean, captionAlpha: () -> Float, modifier: Modifier) -> Unit,
 ) {
-    // 过程刻度振动：拖动中每越过一页边界振一次（VirtualKey，比文本句柄更实的手感），
-    // 松手回弹不重复振；‹ › 箭头在 ChatDeckPagerArrow 按下即振。三处调用方一处覆盖。
+    // 过程刻度振动：拖动中每越过一页边界即刻振一次（VirtualKey，实体按键手感），
+    // 在 dragBy 手势回调内直接触发，跟手无延迟；‹ › 箭头在 ChatDeckPagerArrow 按下即振。
     val haptics = LocalHapticFeedback.current
-    LaunchedEffect(state) {
-        var first = true
-        snapshotFlow { state.dragTick }.collect {
-            if (first) {
-                first = false
-                return@collect
-            }
-            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-        }
+    DisposableEffect(state) {
+        chatDeckTickHaptic = { haptics.performHapticFeedback(HapticFeedbackType.VirtualKey) }
+        onDispose { chatDeckTickHaptic = null }
     }
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         // An edge-aligned deck keeps side room so a peeking rear card is not clipped.

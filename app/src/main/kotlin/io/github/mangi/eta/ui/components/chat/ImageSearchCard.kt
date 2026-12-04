@@ -46,7 +46,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -288,7 +290,12 @@ private fun SearchWorks(messageId: String, works: List<ImageSearchWork>) {
 private fun PixivExpandButton(expanded: Boolean, onClick: () -> Unit) {
     val color = MiuixTheme.colorScheme.onSurface
     val label = stringResource(if (expanded) R.string.pixiv_collapse else R.string.pixiv_expand)
-    Row(Modifier.heightIn(min = 40.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp),
+    // 按下即振（VirtualKey），与 deck 翻页箭头同款手感。
+    val haptics = LocalHapticFeedback.current
+    Row(Modifier.heightIn(min = 40.dp).clickable(role = Role.Button) {
+        haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+        onClick()
+    }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(15.dp), tint = color)
         Text(label, fontSize = 12.sp, color = color, fontWeight = FontWeight.SemiBold)
@@ -362,8 +369,12 @@ private fun PixivArtwork(
 @Composable
 private fun PixivBatchButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
-    Box(Modifier.heightIn(min = 40.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center) {
+    // 按下即振（VirtualKey），与 deck 翻页箭头同款手感。
+    val haptics = LocalHapticFeedback.current
+    Box(Modifier.heightIn(min = 40.dp).clickable(enabled = enabled, role = Role.Button) {
+        haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+        onClick()
+    }, contentAlignment = Alignment.Center) {
         Text(label, fontSize = 12.sp, color = colors.onSurface, fontWeight = FontWeight.SemiBold)
     }
 }
