@@ -46,6 +46,9 @@ internal data class ImageDisplayPayload(
             if (raw.isNullOrBlank()) return null
             val trimmed = raw.trim()
             if (!trimmed.startsWith("{")) return null
+            // 只接受本协议序列化的负载（encodeDefaults 恒写 version/source 键），
+            // 拒绝「恰好含 images 数组的任意 JSON」，防止其它工具的命令被误认成图片负载。
+            if (!trimmed.contains("\"version\"") || !trimmed.contains("\"source\"")) return null
             return runCatching {
                 json.decodeFromString<ImageDisplayPayload>(trimmed)
             }.getOrNull()
