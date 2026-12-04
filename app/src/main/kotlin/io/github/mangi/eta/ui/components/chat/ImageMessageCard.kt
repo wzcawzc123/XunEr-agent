@@ -71,6 +71,9 @@ internal fun ImageMessageCard(
                 onSave = {
                     GeneratedImageStore.saveToSystemGallery(context, items[0].filePath)
                 },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
             )
         } else {
             // 多图：与搜图卡片一致的牌堆叠压，点任意一张进相册式左右滑。
@@ -96,6 +99,7 @@ internal fun ImageMessageCard(
                     onSave = {
                         GeneratedImageStore.saveToSystemGallery(context, items[page].filePath)
                     },
+                    fillRatio = 1f,   // deck 已按 tileFraction 控制宽度，这里填满 tile
                     modifier = tileModifier,
                 )
             }
@@ -110,6 +114,7 @@ private fun ImageDisplayTile(
     height: Int,
     onClick: () -> Unit,
     onSave: () -> Unit,
+    fillRatio: Float = 0.86f,
     modifier: Modifier = Modifier,
 ) {
     val bitmap = rememberChatImageBitmap(source = path, maxDimensionPx = 1600) ?: return
@@ -123,14 +128,15 @@ private fun ImageDisplayTile(
     val shape = RoundedCornerShape(16.dp)
 
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        // 完全尊重外部 modifier：deck 模式下 tile modifier 已含尺寸约束（width/height），
+        // 这里不能再 fillMaxWidth 覆盖；单图模式由调用方传 fillMaxWidth。
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.86f)   // 与搜图卡片 tileFraction 对齐：单图留 14% 呼吸空间
+                // 单图 0.86 留呼吸空间；deck 模式由 tileFraction 控制，这里填满 tile。
+                .fillMaxWidth(fillRatio)
                 .aspectRatio(ratio),
         ) {
             Image(
