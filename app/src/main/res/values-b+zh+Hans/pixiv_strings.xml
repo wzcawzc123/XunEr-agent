@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pixiv_search_title">Pixiv 搜图</string>
+    <string name="pixiv_search_proxy_hint">可能需网络代理环境</string>
+    <string name="pixiv_search_description">搜索公开插画，在对话中翻阅作品。</string>
+    <string name="pixiv_search_query">「%1$s」</string>
+    <string name="pixiv_search_popular">热门预览</string>
+    <string name="pixiv_search_loading">正在搜索…</string>
+    <string name="pixiv_search_failed">Pixiv 搜图失败</string>
+    <string name="pixiv_search_empty">没有找到匹配的插画</string>
+    <string name="pixiv_previous_image">上一张</string>
+    <string name="pixiv_next_image">下一张</string>
+    <string name="pixiv_page_counter">%1$d / %2$d</string>
+    <string name="pixiv_collapse">收起</string>
+    <string name="pixiv_expand">展开</string>
+    <string name="pixiv_previous_batch">上一批</string>
+    <string name="pixiv_next_batch">下一批</string>
+    <string name="pixiv_batch_counter">第 %1$d 批 · 共 %2$d 项</string>
+    <string name="pixiv_artwork_pages">%1$dP</string>
+    <string name="pixiv_retry_image">重新加载图片</string>
+    <string name="chat_load_linked_images">加载图片</string>
+    <string name="image_search_title">搜图</string>
+    <string name="image_search_loading">正在搜图…</string>
+    <string name="image_search_description">从网页和已开启的图源查找图片。</string>
+    <string name="image_search_pixiv_disabled">Pixiv 图源已关闭</string>
+    <string name="image_search_source_links">相关来源</string>
+    <string name="image_search_empty">没有找到匹配的图片</string>
+    <string name="image_search_failed">搜图失败</string>
+    <string name="image_search_other_sources">搜其他网站</string>
+    <string name="image_search_commons">维基共享资源</string>
+</resources>

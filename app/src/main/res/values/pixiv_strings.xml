@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pixiv_search_title">Pixiv image search</string>
+    <string name="pixiv_search_proxy_hint">A network proxy may be needed</string>
+    <string name="pixiv_search_description">Find public illustrations and browse them in chat.</string>
+    <string name="pixiv_search_query">“%1$s”</string>
+    <string name="pixiv_search_popular">Popular preview</string>
+    <string name="pixiv_search_loading">Searching…</string>
+    <string name="pixiv_search_failed">Pixiv search failed</string>
+    <string name="pixiv_search_empty">No matching illustrations</string>
+    <string name="pixiv_previous_image">Previous image</string>
+    <string name="pixiv_next_image">Next image</string>
+    <string name="pixiv_page_counter">%1$d / %2$d</string>
+    <string name="pixiv_collapse">Collapse</string>
+    <string name="pixiv_expand">Expand</string>
+    <string name="pixiv_previous_batch">Previous batch</string>
+    <string name="pixiv_next_batch">Next batch</string>
+    <string name="pixiv_batch_counter">Batch %1$d · %2$d items</string>
+    <string name="pixiv_artwork_pages">%1$dP</string>
+    <string name="pixiv_retry_image">Retry image</string>
+    <string name="chat_load_linked_images">Load images</string>
+    <string name="image_search_title">Image search</string>
+    <string name="image_search_loading">Searching for images…</string>
+    <string name="image_search_description">Find images from the web and enabled sources.</string>
+    <string name="image_search_pixiv_disabled">Pixiv is turned off</string>
+    <string name="image_search_source_links">Related sources</string>
+    <string name="image_search_empty">No matching images</string>
+    <string name="image_search_failed">Image search failed</string>
+    <string name="image_search_other_sources">Search other sites</string>
+    <string name="image_search_commons">Wikimedia Commons</string>
+</resources>
