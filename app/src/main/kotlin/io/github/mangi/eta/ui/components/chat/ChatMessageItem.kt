@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.media.ImageDisplayPayload
+import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.ui.markdown.EditorialLineHeightStyle
@@ -358,6 +359,12 @@ internal fun ChatMessageItem(
                 message = message,
                 assistantOverlay = assistantOverlay,
                 onEditImage = onEditGeneratedImage,
+                modifier = modifier,
+            )
+            // 图片搜索结果（移植自 FvcJier/Eta_FJ）：Pixiv / 通用图源的搜索卡片。
+            ImageSearch.isTool(message.toolName) -> ImageSearchCard(
+                id = message.id,
+                searches = listOf(message),
                 modifier = modifier,
             )
             // 工具读取的图片（read_image 等）：走图片展示卡片，可点开大图、可保存。
