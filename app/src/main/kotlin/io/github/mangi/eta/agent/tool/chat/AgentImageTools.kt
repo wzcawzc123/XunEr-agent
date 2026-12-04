@@ -104,7 +104,8 @@ internal class AgentImageTools(
             source = "read_image",
             images = listOf(
                 ImageDisplayPayload.Item(
-                    id = persistedPath.hashCode().toString(),
+                    // 文件名由 save() 用 UUID 生成，唯一且可读；比 hashCode 抗碰撞。
+                    id = File(persistedPath).name,
                     filePath = persistedPath,
                     mimeType = image.mimeType,
                     width = image.width ?: 0,
