@@ -6,6 +6,8 @@ import io.github.mangi.eta.agent.device.BoundedFileCopy
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.media.AgentImageCodec
+import io.github.mangi.eta.agent.media.ImageDisplayPayload
+import io.github.mangi.eta.agent.media.ImageDisplayStore
 import io.github.mangi.eta.agent.media.ModelImageBudget
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import java.io.File
@@ -89,7 +91,28 @@ internal class AgentImageTools(
             .put("image_attached", true)
             .toString(),
         images = listOf(image),
+        command = imageDisplayPayload(image),
     )
+
+    /**
+     * 把读到的图片落盘并生成展示负载。
+     * 落盘失败时**不阻断模型读图**（image 仍作为视觉附件交给模型），只是聊天里少一张展示卡片。
+     */
+    private fun imageDisplayPayload(image: AgentModelClient.ModelImage): String? {
+        val persistedPath = ImageDisplayStore.save(context, image) ?: return null
+        return ImageDisplayPayload(
+            source = "read_image",
+            images = listOf(
+                ImageDisplayPayload.Item(
+                    id = persistedPath.hashCode().toString(),
+                    filePath = persistedPath,
+                    mimeType = image.mimeType,
+                    width = image.width ?: 0,
+                    height = image.height ?: 0,
+                )
+            ),
+        ).encode()
+    }
 
     private fun copyAsApp(
         source: String,
@@ -169,7 +192,8 @@ internal class AgentImageTools(
     private fun sensitive(
         content: String,
         images: List<AgentModelClient.ModelImage> = emptyList(),
-    ) = AgentModelClient.ToolResult(content = content, images = images, sensitive = true)
+        command: String? = null,
+    ) = AgentModelClient.ToolResult(content = content, images = images, sensitive = true, command = command)
 
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
