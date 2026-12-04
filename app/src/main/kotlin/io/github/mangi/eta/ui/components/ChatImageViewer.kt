@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -268,6 +269,18 @@ private fun ChatImageViewerOverlay(
             )
             LaunchedEffect(pagerState.currentPage) {
                 previewer.activePage = pagerState.currentPage
+            }
+            // 大图左右滑动翻页落定时的统一振动，与消息卡片 deck 一致。
+            val viewerPagerHaptic = LocalHapticFeedback.current
+            LaunchedEffect(pagerState) {
+                var first = true
+                snapshotFlow { pagerState.settledPage }.collect {
+                    if (first) {
+                        first = false
+                        return@collect
+                    }
+                    viewerPagerHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
             }
             val pagerScrollEnabled by remember {
                 derivedStateOf { zoomedPage != pagerState.currentPage && targetOpen && progress.value > 0.96f }

@@ -1366,6 +1366,7 @@
   <string name="chat_previous_candidate">Previous candidate reply</string>
   <string name="chat_next_candidate">Next candidate reply</string>
   <string name="chat_image_attachment">Image attachment</string>
+  <string name="image_card_meta_count">%1$d images</string>
   <string name="chat_view_image">View image</string>
   <string name="reasoning_chip_off">Think</string>
   <string name="reasoning_chip_default">Deep Think</string>
