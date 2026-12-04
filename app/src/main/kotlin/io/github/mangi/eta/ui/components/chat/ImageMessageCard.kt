@@ -22,7 +22,10 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +76,8 @@ internal fun ImageMessageCard(
     val haptics = LocalHapticFeedback.current
     val paths = remember(items) { items.map { it.filePath } }
     val messageId = message.id
+    // 多图 deck 当前落点页：保存/分享必须作用于用户正看的那张，而不是固定第 1 张。
+    var deckPage by remember(messageId) { mutableIntStateOf(0) }
 
     fun save(index: Int) {
         GeneratedImageStore.saveToSystemGallery(context, items[index].filePath)
@@ -133,7 +138,7 @@ internal fun ImageMessageCard(
                         groupId = messageId,
                         pageCount = items.size,
                         showPager = true,
-                        onSelected = {},
+                        onSelected = { deckPage = it },
                     ) { page, _, tileModifier ->
                         ImageDisplayTile(
                             path = items[page].filePath,
@@ -153,8 +158,8 @@ internal fun ImageMessageCard(
                 }
             }
             ImageCardActions(
-                onSave = { save(0) },
-                onShare = { share(0) },
+                onSave = { save(deckPage) },
+                onShare = { share(deckPage) },
             )
         }
     }

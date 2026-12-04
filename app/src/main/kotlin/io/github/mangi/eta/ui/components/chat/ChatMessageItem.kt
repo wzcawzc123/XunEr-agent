@@ -83,7 +83,6 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.media.ImageDisplayPayload
 import io.github.mangi.eta.agent.web.ImageSearch
-import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
@@ -371,29 +370,18 @@ internal fun ChatMessageItem(
                 modifier = modifier,
             )
             // 工具读取的图片（read_image 等）：走图片展示卡片，可点开大图、可保存。
-            // 临时诊断日志：确认路由时 command 的真实内容（真机上疑似走了 else）。
-            ImageDisplayPayload.decode(message.command)?.images?.isNotEmpty() == true -> {
-                AndroidAgentLogger.info(
-                    "IMAGE_ROUTE hit tool=${message.toolName} cmd=${message.command?.take(80)}"
-                )
-                ImageMessageCard(
-                    message = message,
-                    imagePreviewer = LocalChatImagePreviewer.current,
-                    modifier = modifier,
-                )
-            }
-            else -> {
-                AndroidAgentLogger.info(
-                    "IMAGE_ROUTE miss tool=${message.toolName} cmd=${message.command?.take(80)}"
-                )
-                ToolActivityInline(
-                    message = message,
-                    onOpenBrowser = onOpenBrowser,
-                    showBrowserShortcut = showBrowserShortcut,
-                    modifier = modifier,
-                    compact = compact,
-                )
-            }
+            ImageDisplayPayload.decode(message.command)?.images?.isNotEmpty() == true -> ImageMessageCard(
+                message = message,
+                imagePreviewer = LocalChatImagePreviewer.current,
+                modifier = modifier,
+            )
+            else -> ToolActivityInline(
+                message = message,
+                onOpenBrowser = onOpenBrowser,
+                showBrowserShortcut = showBrowserShortcut,
+                modifier = modifier,
+                compact = compact,
+            )
         }
         is ToolSummaryMessageUi -> ToolSummaryInline(message = message, modifier = modifier, compact = compact)
         is SuggestionChipsMessageUi -> SuggestionChipsRow(message = message, onSuggestionClick = onSuggestionClick, modifier = modifier)
