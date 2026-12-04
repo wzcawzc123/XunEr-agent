@@ -107,7 +107,8 @@ internal object ImageDisplayStore {
         val maxAgeMs = maxAgeDays.toLong() * 24 * 60 * 60 * 1000
         // 1) 过期：按年龄
         val expired = files.filter { now - it.lastModified() > maxAgeMs }
-        val survivors = files.filterNot { it in expired }.sortedBy { it.lastModified() }
+        val expiredSet = expired.toSet()
+        val survivors = files.filterNot { it in expiredSet }.sortedBy { it.lastModified() }
 
         // 2) 超量：从最旧开始删，降到 targetRatio 目标
         val overLimit = mutableListOf<File>()
