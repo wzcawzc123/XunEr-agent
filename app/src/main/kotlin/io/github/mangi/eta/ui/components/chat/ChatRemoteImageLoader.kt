@@ -15,6 +15,7 @@ import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.agent.web.ImageSearchWork
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -67,6 +68,22 @@ internal object ChatRemoteImageLoader {
         }
     }
 
+    /**
+     * 预览取图的代理准入：DIRECT 与本地回环代理放行，远程代理拒绝。
+     * 远程代理会把目标域名解析挪到代理侧，绕过 [isPublicPreviewAddress] 的本地 DNS 过滤
+     * （SSRF 面）；本地回环代理不改变解析路径，且取图走 Proxy.NO_PROXY 直连，安全不变。
+     */
+    internal fun isAcceptablePreviewProxy(proxy: Proxy): Boolean {
+        if (proxy.type() == Proxy.Type.DIRECT) return true
+        val address = proxy.address() as? InetSocketAddress ?: return false
+        val inet = address.address
+        return if (inet != null) {
+            inet.isLoopbackAddress
+        } else {
+            address.hostString.equals("localhost", ignoreCase = true)
+        }
+    }
+
     fun publicUrl(rawUrl: String): HttpUrl? = rawUrl.takeIf { it.length <= 4_096 }?.toHttpUrlOrNull()?.takeIf {
         val host = it.host.trimEnd('.')
         it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() &&
@@ -79,8 +96,11 @@ internal object ChatRemoteImageLoader {
         return preview(url.toString()) {
             var target = url
             repeat(4) {
-                // The proxy resolves destinations itself, outside our public-address DNS filter.
-                if (client.proxySelector.select(target.toUri()).any { it.type() != Proxy.Type.DIRECT }) {
+                // 只拒绝远程代理：远程代理把目标解析挪到代理侧、绕过本地公网 DNS 过滤。
+                // 本地回环代理（Clash 等 127.0.0.1 模式）放行——取图始终走 directPublicClient
+                // （Proxy.NO_PROXY + 公网地址过滤），代理不参与请求，SSRF 防护不变；
+                // 否则 Clash 下发系统代理时所有非 Pixiv 缩略图会被本检查一票否决（5.10.1）。
+                if (client.proxySelector.select(target.toUri()).any { !isAcceptablePreviewProxy(it) }) {
                     return@preview null
                 }
                 val result = fetchResult(target, 2 * 1024 * 1024, directPublicClient, imageOnly = true)
@@ -137,6 +157,9 @@ internal object ChatRemoteImageLoader {
         }.getOrNull()?.takeIf { it >= 0 }?.also { likesCache.put(id, it) }
     }
 
+    private fun isPixivHost(host: String): Boolean =
+        host == "pixiv.net" || host.endsWith(".pixiv.net") || host == "pximg.net" || host.endsWith(".pximg.net")
+
     private suspend fun fetch(
         url: HttpUrl,
         maxBytes: Int,
@@ -152,10 +175,10 @@ internal object ChatRemoteImageLoader {
         imageOnly: Boolean,
     ): ImageResponse? = suspendCancellableCoroutine { continuation ->
         val builder = Request.Builder().url(url)
-        if (httpClient === client) builder.header("Referer", PixivSearch.SITE)
-        if (url.host == "upload.wikimedia.org" || url.host == "thumb.wikimedia.org") {
-            builder.header("User-Agent", ImageSearch.USER_AGENT)
-        }
+        // Referer 按 host 判定（Pixiv 防盗链），UA 无条件携带——Wikimedia 等图源对
+        // okhttp 默认 UA 返回 403，通用图源也可能按 UA 封禁（5.10.1）。
+        if (isPixivHost(url.host)) builder.header("Referer", PixivSearch.SITE)
+        builder.header("User-Agent", ImageSearch.USER_AGENT)
         val call = httpClient.newCall(builder.build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
