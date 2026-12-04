@@ -66,13 +66,20 @@ private val UNGROUPED_TOOLS = setOf("browser_use", "subagent")
  * 不能被收进「工作过程」折叠块或同名工具分组，否则图片永远不可见（v5.9.0 真机 bug）。
  * 工具名命中即放行（执行中 command 尚未写入时也保持位置稳定）；payload 检查作为
  * 其他会产出图片的工具的泛化兜底。
+ *
+ * 性能：本判定在时间线每次重组都会对全部工具消息求值，payload 解码（JSON 解析）
+ * 不能对每条命令都跑——先做廉价子串预筛，命中 `images` 键才真正解码。
  */
 internal fun ToolActivityMessageUi.isImageDisplayTool(): Boolean =
     toolName == IMAGE_DISPLAY_TOOL_NAME ||
         ImageSearch.isTool(toolName) ||
-        ImageDisplayPayload.decode(command)?.images?.isNullOrEmpty() == false
+        (
+            command?.contains(IMAGE_PAYLOAD_HINT) == true &&
+                ImageDisplayPayload.decode(command)?.images?.isNullOrEmpty() == false
+        )
 
 private const val IMAGE_DISPLAY_TOOL_NAME = "read_image"
+private const val IMAGE_PAYLOAD_HINT = "\"images\""
 
 /** 折叠后的工作过程摘要所需计数。 */
 internal data class AgentWorkSummary(
