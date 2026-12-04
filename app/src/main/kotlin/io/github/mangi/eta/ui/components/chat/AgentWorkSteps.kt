@@ -2,6 +2,8 @@ package io.github.mangi.eta.ui.components.chat
 
 import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.media.ImageDisplayPayload
+import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -44,7 +46,9 @@ internal fun List<AgentChatMessageUi>.toWorkSteps(): List<AgentWorkStep> = build
     }
 
     this@toWorkSteps.forEach { message ->
-        if (message is ToolActivityMessageUi && message.toolName !in UNGROUPED_TOOLS) {
+        if (message is ToolActivityMessageUi && message.toolName !in UNGROUPED_TOOLS &&
+            !message.isImageDisplayTool()
+        ) {
             if (run.isNotEmpty() && run.first().toolName != message.toolName) flushRun()
             run += message
         } else {
@@ -56,6 +60,19 @@ internal fun List<AgentChatMessageUi>.toWorkSteps(): List<AgentWorkStep> = build
 }
 
 private val UNGROUPED_TOOLS = setOf("browser_use", "subagent")
+
+/**
+ * 图片类工具（read_image、image_search 等）的结果要在消息流里渲染成图片卡片，
+ * 不能被收进「工作过程」折叠块或同名工具分组，否则图片永远不可见（v5.9.0 真机 bug）。
+ * 工具名命中即放行（执行中 command 尚未写入时也保持位置稳定）；payload 检查作为
+ * 其他会产出图片的工具的泛化兜底。
+ */
+internal fun ToolActivityMessageUi.isImageDisplayTool(): Boolean =
+    toolName == IMAGE_DISPLAY_TOOL_NAME ||
+        ImageSearch.isTool(toolName) ||
+        ImageDisplayPayload.decode(command)?.images?.isNullOrEmpty() == false
+
+private const val IMAGE_DISPLAY_TOOL_NAME = "read_image"
 
 /** 折叠后的工作过程摘要所需计数。 */
 internal data class AgentWorkSummary(
