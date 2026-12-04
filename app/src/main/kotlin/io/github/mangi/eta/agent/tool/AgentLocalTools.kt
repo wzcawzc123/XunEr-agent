@@ -171,8 +171,11 @@ internal class AgentLocalTools(
         foregroundAction = ::executeForegroundIntent,
     )
     private val imageTools = AgentImageTools(context, rootCommandExecutor, rootAvailable, imageBudgetProvider)
+    // 图片搜索与 web_search/fetch_url 共用同一传输层（WebHttpTransport 有活跃调用状态，
+    // 每次 new 会泄漏且无法统一取消；close 幂等，AgentWebTools.close() 会一并释放）。
+    private val imageSearchTransport = WebHttpTransport(AgentHttpClient.client)
     private val webTools = AgentWebTools(
-        transport = WebHttpTransport(AgentHttpClient.client),
+        transport = imageSearchTransport,
         localNetworkAccess = { LocalNetworkPermission.accessState(context).name.lowercase(Locale.ROOT) },
         runtimeConfig = { runBlocking { WebToolsSettingsRepository.resolveRuntimeConfig(context) } },
     )
@@ -234,6 +237,7 @@ internal class AgentLocalTools(
         guiTools.clearObservation()
         if (browserSessionRef.isInitialized()) browserSessionRef.value.interruptAgentAction(browserRunId)
         webTools.close()
+        imageSearchTransport.close()
         terminalController.interruptAll()
         deviceController.close()
         rootCommandExecutor.close()
@@ -338,7 +342,7 @@ internal class AgentLocalTools(
                                 args
                             },
                             pixivEnabled = true,
-                            transport = WebHttpTransport(AgentHttpClient.client),
+                            transport = imageSearchTransport,
                             webSearch = { webTools.execute("web_search", it) },
                         )
                     }

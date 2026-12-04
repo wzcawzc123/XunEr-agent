@@ -37,8 +37,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * [ImageDisplayPayload]），但语义不同：那是「AI 生图」，这是「工具读到的图」，所以不展示
  * 提示词、不提供重新编辑，只做**查看 + 保存**。
  *
- * 布局：单图铺一张（宽度取 0.86，与搜图卡片 tileFraction 对齐）；点开进 [ChatImagePreviewer]
- * 相册式左右滑，多图自动串联浏览。
+ * 布局按图片数量自适应：单图铺一张（宽度取 0.86，与搜图卡片 tileFraction 对齐）；
+ * 多图用 [ChatLocalImageDeck] 叠压成牌堆，与搜图卡片视觉统一。点开进 [ChatImagePreviewer]
+ * 相册式左右滑。
  */
 @Composable
 internal fun ImageMessageCard(
@@ -59,22 +60,45 @@ internal fun ImageMessageCard(
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 6.dp),
     ) {
-        items.forEachIndexed { index, item ->
+        if (items.size == 1) {
             ImageDisplayTile(
-                path = item.filePath,
-                width = item.width,
-                height = item.height,
+                path = items[0].filePath,
+                width = items[0].width,
+                height = items[0].height,
                 onClick = {
-                    imagePreviewer?.open(
-                        images = paths,
-                        initialIndex = index,
-                        groupKey = messageId,
-                    )
+                    imagePreviewer?.open(images = paths, initialIndex = 0, groupKey = messageId)
                 },
                 onSave = {
-                    GeneratedImageStore.saveToSystemGallery(context, item.filePath)
+                    GeneratedImageStore.saveToSystemGallery(context, items[0].filePath)
                 },
             )
+        } else {
+            // 多图：与搜图卡片一致的牌堆叠压，点任意一张进相册式左右滑。
+            ChatLocalImageDeck(
+                groupId = messageId,
+                pageCount = items.size,
+                showPager = true,
+                onSelected = { index ->
+                    imagePreviewer?.open(images = paths, initialIndex = index, groupKey = messageId)
+                },
+            ) { page, _, tileModifier ->
+                ImageDisplayTile(
+                    path = items[page].filePath,
+                    width = items[page].width,
+                    height = items[page].height,
+                    onClick = {
+                        imagePreviewer?.open(
+                            images = paths,
+                            initialIndex = page,
+                            groupKey = messageId,
+                        )
+                    },
+                    onSave = {
+                        GeneratedImageStore.saveToSystemGallery(context, items[page].filePath)
+                    },
+                    modifier = tileModifier,
+                )
+            }
         }
     }
 }
