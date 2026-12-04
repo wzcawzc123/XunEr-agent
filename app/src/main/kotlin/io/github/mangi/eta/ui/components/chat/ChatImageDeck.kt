@@ -142,17 +142,17 @@ internal fun ChatImageDeck(
     belowPagerEnd: (@Composable () -> Unit)? = null,
     content: @Composable (page: Int, active: Boolean, captionAlpha: () -> Float, modifier: Modifier) -> Unit,
 ) {
-    // 翻页落定统一振动：滑动回弹、‹ › 箭头、跳页最终都会落在 settledPage 上，
-    // 三处调用方（搜图 deck、多图 deck、回复图组）在此一处全覆盖。
+    // 过程刻度振动：拖动中每越过一页边界振一次（VirtualKey，比文本句柄更实的手感），
+    // 松手回弹不重复振；‹ › 箭头在 ChatDeckPagerArrow 按下即振。三处调用方一处覆盖。
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(state) {
         var first = true
-        snapshotFlow { state.settledPage }.collect {
+        snapshotFlow { state.dragTick }.collect {
             if (first) {
                 first = false
                 return@collect
             }
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
         }
     }
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -370,8 +370,12 @@ private fun ChatDeckPagerArrow(
     tint: Color,
     onClick: () -> Unit,
 ) {
-    Box(Modifier.size(26.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center) {
+    // 点击按下即振，不等翻页动画结束——等动画走完会失去按压反馈感。
+    val haptics = LocalHapticFeedback.current
+    Box(Modifier.size(26.dp).clickable(enabled = enabled, role = Role.Button) {
+        haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+        onClick()
+    }, contentAlignment = Alignment.Center) {
         Icon(icon, label, Modifier.size(14.dp),
             tint = tint.copy(alpha = if (enabled) 1f else 0.34f))
     }

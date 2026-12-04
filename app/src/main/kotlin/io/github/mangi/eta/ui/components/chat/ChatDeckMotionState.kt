@@ -35,6 +35,11 @@ internal class ChatDeckMotionState(initialPage: Int, private val lastPage: Int, 
     private var settlement: Job? = null
     private var settleFrom = initialPage.toFloat()
 
+    /** 拖动过程中每次越过「过半」页边界就 +1，供 UI 触发过程刻度振动。 */
+    var dragTick by mutableIntStateOf(0)
+        private set
+    private var dragTickPage = initialPage
+
     fun pageAt(slot: Int): Int = if (looping) slot.mod(lastPage + 1) else slot.coerceIn(0, lastPage)
 
     val sizingPosition: Float
@@ -48,10 +53,17 @@ internal class ChatDeckMotionState(initialPage: Int, private val lastPage: Int, 
     fun startDrag() {
         stopSettlement()
         dragStartPage = position.roundToInt().let { if (looping) it else it.coerceIn(0, lastPage) }
+        dragTickPage = position.roundToInt()
     }
 
     fun dragBy(delta: Float) {
         position = if (looping) position + delta else chatDeckDragPosition(position, delta, lastPage)
+        // 过程刻度：越过半页边界（最近整页变化）即计一 tick，回弹动画不走这里不误触。
+        val nearest = position.roundToInt()
+        if (nearest != dragTickPage) {
+            dragTickPage = nearest
+            dragTick++
+        }
     }
 
     fun release(velocity: Float, scope: CoroutineScope) {
