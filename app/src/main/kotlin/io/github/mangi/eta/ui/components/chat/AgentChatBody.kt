@@ -1082,7 +1082,8 @@ private fun AgentTimelineEntry.contentType(): Any = when (this) {
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||
         this is ToolSummaryMessageUi ||
-        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME)
+        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME &&
+            !isImageDisplayTool())
 
 /**
  * 一轮对话（两条用户消息之间）里最后一条 Agent 正文视为最终结果，其余为中间步骤。

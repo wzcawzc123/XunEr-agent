@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.components.chat
 
+import io.github.mangi.eta.agent.media.ImageDisplayPayload
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
@@ -59,6 +60,35 @@ class AgentWorkStepsTest {
         assertEquals("subagent", group.toolName)
         assertEquals(listOf("s1", "s2"), group.calls.map { it.id })
         assertTrue(group.running)
+    fun imageDisplayToolsStayIndividualAndOutOfGroups() {
+        val steps = listOf(
+            tool("r1", "read_image"),
+            tool("r2", "read_image"),
+            tool("s1", "image_search"),
+            tool("t1", "read_file"),
+        ).toWorkSteps()
+
+        // read_image / image_search 各自单独成条，read_file 正常成组不受影响。
+        assertEquals(4, steps.size)
+        assertTrue(steps[0] is AgentWorkStep.Single)
+        assertTrue(steps[1] is AgentWorkStep.Single)
+        assertTrue(steps[2] is AgentWorkStep.Single)
+        assertTrue(steps[3] is AgentWorkStep.Single)
+    }
+
+    @Test
+    fun imagePayloadCommandStaysIndividualEvenForUnknownTool() {
+        val payload = ImageDisplayPayload(
+            images = listOf(
+                ImageDisplayPayload.Item(id = "a.jpg", filePath = "/tmp/a.jpg", mimeType = "image/jpeg"),
+            ),
+        )
+        val message = tool("x1", "some_tool", command = payload.encode())
+        val steps = listOf(message, tool("x2", "some_tool")).toWorkSteps()
+
+        // 带图片 payload 的调用单独成条；后续同名工具不受影响。
+        assertEquals(2, steps.size)
+        assertTrue(steps[0] is AgentWorkStep.Single)
     }
 
     @Test
@@ -116,11 +146,13 @@ class AgentWorkStepsTest {
         name: String,
         status: ToolActivityStatusUi = ToolActivityStatusUi.Success,
         resultSummary: String? = null,
+        command: String? = null,
     ) = ToolActivityMessageUi(
         id = id,
         toolName = name,
         status = status,
         argumentsSummary = name,
+        command = command,
         resultSummary = resultSummary,
     )
 }
