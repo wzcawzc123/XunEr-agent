@@ -1,0 +1,54 @@
+package io.github.mangi.eta.agent.media
+
+import androidx.compose.runtime.Immutable
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * 通过既有的 `ToolActivityMessageUi.command` / `AgentEvent.ToolFinished.command` 通道传输的
+ * 图片展示负载。与 `GeneratedImageActivityPayload` 同一通道、零协议破坏、零数据库迁移，
+ * 区别是本负载面向「工具读取/生成并要呈现给用户」的图片（如 read_image）。
+ *
+ * 设计约束：
+ *  - 只存**已落盘的持久路径**，不存 base64 —— base64 会撑爆 DB 的 content 列；
+ *  - 模型上下文（messages）不包含本负载 —— 图片对模型只在读取那一轮可见，之后不再重复计费；
+ *  - source 用于区分来源（read_image / 将来的图片搜索等），卡片据此决定是否展示元信息。
+ */
+@Immutable
+@Serializable
+internal data class ImageDisplayPayload(
+    val version: Int = VERSION,
+    val source: String = "",
+    val images: List<Item> = emptyList(),
+    val errorMessage: String? = null,
+) {
+    @Immutable
+    @Serializable
+    data class Item(
+        val id: String,
+        val filePath: String,
+        val mimeType: String = "image/png",
+        val width: Int = 0,
+        val height: Int = 0,
+    )
+
+    fun encode(): String = json.encodeToString(this)
+
+    companion object {
+        const val VERSION = 1
+        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+        /**
+         * 解码展示负载。只接受以 `{` 开头的 JSON，避免把人类可读的命令摘要
+         * （如「查看图片」）误当成 payload。
+         */
+        fun decode(raw: String?): ImageDisplayPayload? {
+            if (raw.isNullOrBlank()) return null
+            val trimmed = raw.trim()
+            if (!trimmed.startsWith("{")) return null
+            return runCatching {
+                json.decodeFromString<ImageDisplayPayload>(trimmed)
+            }.getOrNull()
+        }
+    }
+}
