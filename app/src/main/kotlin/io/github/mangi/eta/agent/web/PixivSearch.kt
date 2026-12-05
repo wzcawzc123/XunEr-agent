@@ -16,7 +16,8 @@ internal object PixivSearch {
     const val TOOL_NAME = "pixiv_search"
     const val SITE = "https://www.pixiv.net/"
     const val MAX_QUERY_LENGTH = 100
-    private const val MAX_WORKS = 24
+    /** 单次搜索最多返回的作品数；同时是 `max_results` 的默认值与上限。 */
+    internal const val MAX_WORKS = 24
 
     /** Pixiv 搜索翻页上限：防御性钳制，避免异常参数把页码推到很远。 */
     private const val MAX_PAGE = 50

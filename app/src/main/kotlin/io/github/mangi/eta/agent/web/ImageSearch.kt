@@ -169,7 +169,9 @@ internal object ImageSearch {
     ): AgentModelClient.ToolResult {
         val raw = args.optString("query").trim()
         val source = args.optString("source", "auto")
-        val limit = args.optInt("max_results", 8)
+        // 默认拿满：单次只给 8 张时，模型会不断换关键词补图，而换关键词等于换一个去重桶，
+        // 会重复返回同一批作品（真机 36 次调用里重复了 57 个）。
+        val limit = args.optInt("max_results", PixivSearch.MAX_WORKS)
         // fresh 由 pixiv / commons 两个源共用，所以提到函数级
         val fresh = args.optBoolean("fresh", false)
         val query = siteOperator.replace(pixivPrefix.replace(raw, "")) { match ->

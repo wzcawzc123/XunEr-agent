@@ -11,7 +11,8 @@ internal object AgentWebToolCatalog {
         // 图片搜索（移植自 FvcJier/Eta_FJ）：Pixiv 与通用图源统一入口，靠 source 参数分流。
         tools.put(AgentToolSchema.function(
             name = ImageSearch.TOOL_NAME,
-            description = "搜索现有公开图片并展示作品或来源链接。通用搜图默认查维基共享资源，二次元、同人和动漫游戏角色优先查 Pixiv。仅提到角色名也可根据上下文识别，例如胡桃和初音未来。点名 Pixiv/P 站用 pixiv，避开 Pixiv 或指定其他站点时用 web。查官方素材时在 query 中保留已知官网域名。新创作用生图工具。说明检索结果时，按 pixiv_status 和 pixiv_error 判断是否尝试过 Pixiv、是否命中或失败，code=links 仅表示返回了链接。保留外部结果来源。",
+            description = "搜索现有公开图片并展示作品或来源链接。通用搜图默认查维基共享资源，二次元、同人和动漫游戏角色优先查 Pixiv。仅提到角色名也可根据上下文识别，例如胡桃和初音未来。点名 Pixiv/P 站用 pixiv，避开 Pixiv 或指定其他站点时用 web。查官方素材时在 query 中保留已知官网域名。新创作用生图工具。说明检索结果时，按 pixiv_status 和 pixiv_error 判断是否尝试过 Pixiv、是否命中或失败，code=links 仅表示返回了链接。保留外部结果来源。" +
+                    "要更多同类结果时不要换关键词：用同一个 query 再调用一次会自动翻到下一页并跳过已返回过的作品；换关键词等于换一个去重桶，会重复返回同样的图。",
             parameters = JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("query", text("所需图片的关键词，保留明确指定的 site: 域名。", ImageSearch.MAX_QUERY_LENGTH))
                 .put("source", JSONObject().put("type", "string").put("enum", JSONArray(listOf("auto", "pixiv", "web")))
@@ -20,7 +21,7 @@ internal object AgentWebToolCatalog {
                     .put("description", "目标是动漫、漫画或游戏里的虚构角色时填 acg_character，包括仅按角色名搜图。目标含义不确定或属于现实事物时填 general。"))
                 .put("pixiv_query", text("可选，适合 Pixiv 的常用角色标签，如フータオ、初音ミク。", PixivSearch.MAX_QUERY_LENGTH))
                 .put("commons_query", text("可选，通用图源查找用最准确的名称，必要时使用英文通用名。", ImageSearch.MAX_QUERY_LENGTH))
-                .put("max_results", integer("希望返回的图片数，默认 8。", 1, 24))
+                .put("max_results", integer("希望返回的图片数，默认 24（上限 24）。", 1, 24))
                 .put("fresh", boolean("用户明确要求重新搜索/从头看时传 true，清空该关键词的翻页记录。")))
                 .put("required", JSONArray().put("query"))
                 .put("additionalProperties", false),
