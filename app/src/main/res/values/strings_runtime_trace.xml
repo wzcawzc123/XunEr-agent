@@ -260,6 +260,10 @@
         <item quantity="one">Found %1$d result</item>
         <item quantity="other">Found %1$d results</item>
     </plurals>
+    <plurals name="trace_res_found_images">
+        <item quantity="one">Found %1$d image</item>
+        <item quantity="other">Found %1$d images</item>
+    </plurals>
     <string name="trace_res_no_matches">No matches found</string>
     <plurals name="trace_res_found_matches">
         <item quantity="one">Found %1$d match</item>
