@@ -80,6 +80,18 @@ internal object ImageSearch {
 
     private val pixivPagingStates = java.util.concurrent.ConcurrentHashMap<String, PixivPagingState>()
 
+    /**
+     * Wikimedia Commons 的翻页进度：MediaWiki 用 `gsroffset` 跳过已取过的匹配项。
+     * 结构刻意与 [PixivPagingState] 对齐，避免两个源行为不一致。
+     */
+    private data class CommonsPagingState(
+        var nextOffset: Int = 0,
+        val seenIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet(),
+        var touchedAt: Long = 0L,
+    )
+
+    private val commonsPagingStates = java.util.concurrent.ConcurrentHashMap<String, CommonsPagingState>()
+
     /** 翻页状态闲置多久后自动作废：久不搜索时重新从头给，避免永远只剩「没有更多」。 */
     private const val PAGING_TTL_MS = 30L * 60 * 1000
 
@@ -142,7 +154,7 @@ internal object ImageSearch {
         pixivSearch = { tag, page ->
             PixivSearch.execute(transport, JSONObject().put("query", tag).put("page", page))
         },
-        commonsSearch = { query, limit -> searchCommons(transport, query, limit) },
+        commonsSearch = { query, limit, offset -> searchCommons(transport, query, limit, offset) },
         webSearch = webSearch,
         requestText = requestText,
     )
@@ -151,13 +163,15 @@ internal object ImageSearch {
         args: JSONObject,
         pixivEnabled: Boolean,
         pixivSearch: (String, Int) -> AgentModelClient.ToolResult,
-        commonsSearch: (String, Int) -> List<ImageSearchWork>,
+        commonsSearch: (String, Int, Int) -> List<ImageSearchWork>,
         webSearch: ((JSONObject) -> String)?,
         requestText: String? = null,
     ): AgentModelClient.ToolResult {
         val raw = args.optString("query").trim()
         val source = args.optString("source", "auto")
         val limit = args.optInt("max_results", 8)
+        // fresh 由 pixiv / commons 两个源共用，所以提到函数级
+        val fresh = args.optBoolean("fresh", false)
         val query = siteOperator.replace(pixivPrefix.replace(raw, "")) { match ->
             if (isPixivHost(match.groupValues[1])) " " else match.value
         }.trim()
@@ -190,7 +204,6 @@ internal object ImageSearch {
             }
             val preferred = args.optString("pixiv_query").trim().takeIf { validQuery(it, PixivSearch.MAX_QUERY_LENGTH) }
             // 翻页状态：同一关键词第二次搜索自动往后翻，并跳过已发过的作品。
-            val fresh = args.optBoolean("fresh", false)
             // 翻页状态的 key 用「核心标签」而不是完整搜索串：模型微调搜索词（补英文、
             // 换日文、调语序）不该让翻页进度归零，否则每次重搜都从第 1 页起、端回同一批。
             val pagingKey = "pixiv|" + pagingKeyOf(preferred, query)
@@ -261,8 +274,24 @@ internal object ImageSearch {
         val remaining = limit - pixivWorks.size
         val commonsQuery = args.optString("commons_query").trim().takeIf { validQuery(it, MAX_QUERY_LENGTH) } ?: query
         var commonsFailed = false
-        val webWorks = if (otherSite != null) emptyList() else try {
-            commonsSearch(commonsQuery, remaining)
+        // Commons 翻页状态：与 Pixiv 同一套语义（fresh 清零 / TTL 失效 / 已发 id 去重）。
+        val commonsKey = "commons|" + pagingKeyOf(null, commonsQuery)
+        val commonsState = synchronized(commonsPagingStates) {
+            val now = System.currentTimeMillis()
+            if (commonsPagingStates.size > MAX_PAGING_ENTRIES) {
+                val cutoff = now - PAGING_TTL_MS
+                commonsPagingStates.entries.removeIf { it.value.touchedAt < cutoff }
+            }
+            val existing = commonsPagingStates[commonsKey]
+            if (fresh || existing == null || now - existing.touchedAt > PAGING_TTL_MS) {
+                CommonsPagingState(touchedAt = now).also { commonsPagingStates[commonsKey] = it }
+            } else {
+                existing.touchedAt = now
+                existing
+            }
+        }
+        val rawWeb = if (otherSite != null) emptyList() else try {
+            commonsSearch(commonsQuery, remaining, commonsState.nextOffset)
         } catch (failure: WebRequestException) {
             if (failure.code == "WEB_CANCELLED") throw failure
             commonsFailed = true
@@ -271,6 +300,10 @@ internal object ImageSearch {
             commonsFailed = true
             emptyList()
         }
+        val webWorks = rawWeb.filterNot { it.id in commonsState.seenIds }
+        commonsState.seenIds += rawWeb.map { it.id }
+        // 与请求里的 gsrlimit（remaining * 2）对齐，下一页不会与本次重叠。
+        if (rawWeb.isNotEmpty()) commonsState.nextOffset += remaining * 2
         val works = (pixivWorks + webWorks).distinctBy(ImageSearchWork::artworkUrl).take(limit)
         if (works.isNotEmpty()) return respond(initial.copy(works = works), ok = true)
 
@@ -298,7 +331,12 @@ internal object ImageSearch {
         ), ok = !failed)
     }
 
-    private fun searchCommons(transport: WebHttpTransport, query: String, limit: Int): List<ImageSearchWork> {
+    private fun searchCommons(
+        transport: WebHttpTransport,
+        query: String,
+        limit: Int,
+        offset: Int = 0,
+    ): List<ImageSearchWork> {
         val url = commons.newBuilder()
             .addQueryParameter("action", "query").addQueryParameter("format", "json")
             .addQueryParameter("formatversion", "2").addQueryParameter("generator", "search")
@@ -306,7 +344,11 @@ internal object ImageSearch {
             .addQueryParameter("gsrlimit", (limit * 2).toString()).addQueryParameter("prop", "imageinfo")
             .addQueryParameter("iiprop", "url|size|mime|extmetadata")
             .addQueryParameter("iiextmetadatafilter", "Artist|LicenseShortName")
-            .addQueryParameter("iiurlwidth", "500").build()
+            .addQueryParameter("iiurlwidth", "500")
+            // 翻页：MediaWiki 用 gsroffset 跳过前面的匹配项。此前写死从 0 开始，
+            // 同一关键词每次搜索都端回同一批（与 Pixiv 的翻页能力不对等）。
+            .apply { if (offset > 0) addQueryParameter("gsroffset", offset.toString()) }
+            .build()
         val response = transport.request(url.toString(), "GET", headers = mapOf("User-Agent" to USER_AGENT),
             maxBytes = 256 * 1024)
         if (response.status != 200 || response.truncated || publicHttps(response.finalUrl)?.host != commons.host) {
