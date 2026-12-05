@@ -77,11 +77,6 @@ import org.json.JSONObject
 internal class AgentLocalTools(
     private val context: Context,
     private val logger: AgentLogger,
-    /**
-     * 当前轮的用户原文。用于 read_image 的意图兜底：模型漏传 show_to_user=true 时，
-     * 只要用户明确说了「给我看／发我」，仍然把图发出来。
-     */
-    private val requestText: String = "",
     private val browserRunId: String = "",
     private val browserToolsEnabled: () -> Boolean = {
         Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS)
@@ -386,8 +381,8 @@ internal class AgentLocalTools(
                 in DEVICE_TOOL_NAMES ->
                     structuredDeviceTools.execute(toolCall.name, args)
                         ?: textResult(errorResult("UNKNOWN_TOOL", "未知设备工具"))
-                "read_image" -> fileVisionTool { imageTools.readImage(args, requestText) }
-                "read_images" -> fileVisionTool { imageTools.readImages(args, requestText) }
+                "read_image" -> fileVisionTool { imageTools.readImage(args) }
+                "read_images" -> fileVisionTool { imageTools.readImages(args) }
                 in AgentTerminalToolCatalog.names -> textResult(
                     terminalTool {
                         if (toolCall.name == "terminal" && args.optString("action").equals("check_root", ignoreCase = true)) {

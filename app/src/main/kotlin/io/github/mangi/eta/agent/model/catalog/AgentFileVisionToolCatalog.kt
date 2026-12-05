@@ -11,8 +11,8 @@ internal object AgentFileVisionToolCatalog {
                 name = "read_image",
                 description = "读取用户指定路径或系统相册 URI 中的一张图片，并作为视觉输入提供给模型。" +
                     "同一轮最多调用 3 张；并行调用时各自独立返回，模型可一次观察多张图片后再继续。" +
-                    "用户明确要求看图（给我看／发我／展示／让我看看）时**必须**置 show_to_user=true，" +
-                    "会在对话中生成可点开大图、保存的展示卡片；只有你自己检查、比对、中间步骤时才用默认的 false。",
+                    "show_to_user 决定这张图要不要给用户看：" +
+                    "true 外露成可点开、可保存的图片卡片；false 只你自己看，不进对话。",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put(
@@ -31,8 +31,7 @@ internal object AgentFileVisionToolCatalog {
                                     .put("type", "boolean")
                                     .put(
                                         "description",
-                                        "是否在对话中向用户展示这张图（默认 false 不展示；" +
-                                            "仅最终结果图或用户要看的图才置 true）",
+                                        "true = 外露成图片卡片给用户看；false 或不传 = 只你自己看",
                                     ),
                             ),
                     )
@@ -44,8 +43,7 @@ internal object AgentFileVisionToolCatalog {
                 name = "read_images",
                 description = "一次读取多张图片作为视觉输入，按 paths 顺序全部交给模型。" +
                     "同一轮最多调用 2 次本工具（即最多 12 张）。" +
-                    "show_to_user=true 时多张图会在对话里合成一个可翻页的牌堆卡片；" +
-                    "用户明确要求看图时**必须**传 true，只有调试、比对、中间检查等自己用的场景才用默认的 false。" +
+                    "show_to_user 作用于整批：true 时多张图合成一个可翻页的牌堆卡片；false 只你自己看。" +
                     "部分图片读取失败时其余照常返回，失败原因在结果里逐张注明。",
                 parameters = JSONObject()
                     .put("type", "object")
@@ -72,8 +70,7 @@ internal object AgentFileVisionToolCatalog {
                                     .put("type", "boolean")
                                     .put(
                                         "description",
-                                        "是否在对话中向用户展示这些图（默认 false 不展示；" +
-                                            "仅最终结果图或用户要看的图才置 true，多张图合成一个可翻页的牌堆卡片）",
+                                        "true = 外露成图片卡片给用户看（多张合成一个可翻页牌堆）；false 或不传 = 只你自己看",
                                     ),
                             ),
                     )

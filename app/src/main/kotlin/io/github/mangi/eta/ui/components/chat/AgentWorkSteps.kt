@@ -65,19 +65,24 @@ private val UNGROUPED_TOOLS = setOf("browser_use", "subagent")
  * 图片类结果要在消息流里渲染成图片卡片时，不能被收进「工作过程」折叠块或同名工具分组，
  * 否则图片永远不可见（v5.9.0 真机 bug）。
  *
- * 判定按 **payload** 而非工具名（5.11.0 发图语义）：只有真正在对话中展示的图
- * （show_to_user=true，command 带展示负载）才放行成卡片；工作图（show_to_user=false、
- * command 为空）回归上游样式——折叠进工作块当占位行，消息流保持干净。
+ * 判定按 **payload 的 card 标记**而非「有没有负载」（5.12.5 起）：
+ * 每次读图都会留一条负载供工具块展开查看，但只有 card=true 的才外露成卡片；
+ * card=false（模型判断「这张我自己看」）走普通工具行，和工作块里其它调用一样。
+ *
+ * 搜图是独立 payload 体系，它本身就是用户要看的结果，始终外露。
  *
  * 性能：本判定在时间线每次重组都会对全部工具消息求值，payload 解码（JSON 解析）
  * 不能对每条命令都跑——先做廉价子串预筛，命中 `images` 键才真正解码。
  */
 internal fun ToolActivityMessageUi.isImageDisplayTool(): Boolean =
-    ImageSearch.isTool(toolName) ||
-        (
-            command?.contains(IMAGE_PAYLOAD_HINT) == true &&
-                ImageDisplayPayload.decode(command)?.images?.isNullOrEmpty() == false
-        )
+    ImageSearch.isTool(toolName) || imageDisplayPayload()?.card == true
+
+/** 解码一次展示负载；非图片工具或解码失败返回 null。 */
+internal fun ToolActivityMessageUi.imageDisplayPayload(): ImageDisplayPayload? {
+    val raw = command ?: return null
+    if (!raw.contains(IMAGE_PAYLOAD_HINT)) return null
+    return ImageDisplayPayload.decode(raw)?.takeIf { it.images.isNotEmpty() }
+}
 
 private const val IMAGE_PAYLOAD_HINT = "\"images\""
 

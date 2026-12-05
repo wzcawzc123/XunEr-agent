@@ -24,12 +24,12 @@ internal class AgentImageTools(
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
     private val imageBudgetProvider: () -> ModelImageBudget = { ModelImageBudget.DEFAULT },
 ) {
-    fun readImage(args: JSONObject, requestText: String = ""): AgentModelClient.ToolResult {
+    fun readImage(args: JSONObject): AgentModelClient.ToolResult {
         val source = args.getString("path").removePrefix("file://")
-        // 是否在对话中展示给用户：调试/中间工作图不生成展示卡片（默认 false），
-        // 只有最终结果图或用户要看的图才置 true（5.10.1 按用户需求收敛发图频率）。
-        // 意图兜底：模型忘了传时，用户明确说「给我看」仍然发出去。
-        val showToUser = args.optBoolean("show_to_user", false) || wantsImage(requestText)
+        // 发不发完全由模型判断：它看得见整段对话上下文，比关键词更可靠。
+        // 这里不做任何基于用户措辞的兜底——「给我看」这类字面匹配会误判，
+        // 发图决定权已交回模型（用户决定）。
+        val showToUser = args.optBoolean("show_to_user", false)
         return when (val outcome = readOne(source, imageBudgetProvider())) {
             is ReadOutcome.Success -> successResult(outcome.source, outcome.image, showToUser)
             is ReadOutcome.Failure -> sensitive(error(outcome.code, outcome.message))
@@ -44,7 +44,7 @@ internal class AgentImageTools(
      * 被截断的图片在 content 里明示「已省略 N 张」并逐张列出路径，不静默丢；
      * 部分失败时成功的照常返回，失败逐张注明路径与原因。
      */
-    fun readImages(args: JSONObject, requestText: String = ""): AgentModelClient.ToolResult {
+    fun readImages(args: JSONObject): AgentModelClient.ToolResult {
         val paths = args.optJSONArray("paths")
         if (paths == null || paths.length() == 0) {
             return sensitive(error("INVALID_ARGUMENT", "paths 必须是 1~$MAX_BATCH_IMAGES 项的字符串数组"))
@@ -52,9 +52,9 @@ internal class AgentImageTools(
         if (paths.length() > MAX_BATCH_IMAGES) {
             return sensitive(error("INVALID_ARGUMENT", "paths 一次最多 $MAX_BATCH_IMAGES 项"))
         }
-        val showToUser = args.optBoolean("show_to_user", false) || wantsImage(requestText)
+        val showToUser = args.optBoolean("show_to_user", false)
         val budget = imageBudgetProvider()
-        val images = mutableListOf<AgentModelClient.ModelImage>()
+        val loaded = mutableListOf<LoadedImage>()
         val failures = JSONArray()
         val omitted = JSONArray()
         var cumulativeBytes = 0L
@@ -80,11 +80,12 @@ internal class AgentImageTools(
                         continue
                     }
                     cumulativeBytes += outcome.image.bytes
-                    images += outcome.image
+                    loaded += LoadedImage(outcome.source, outcome.image)
                 }
             }
         }
 
+        val images = loaded.map { it.image }
         val content = JSONObject()
             .put("ok", images.isNotEmpty())
             .put("tool", "read_images")
@@ -104,8 +105,8 @@ internal class AgentImageTools(
         return sensitive(
             content = content.toString(),
             images = images,
-            // 与 read_image 同一语义：只有用户要看的图才发卡片，多张合成一个牌堆（5.11.0）。
-            command = if (showToUser) imageDisplayPayload(images) else null,
+            // 记录恒生成（工具块里能展开看到读了哪几张）；只有用户要看的才复制文件并出卡片。
+            command = imageDisplayPayload("read_images", loaded, showToUser),
         )
     }
 
@@ -122,9 +123,8 @@ internal class AgentImageTools(
             .put("show_to_user", showToUser)
             .toString(),
         images = listOf(image),
-        // 展示负载只在用户可见时生成：command 驱动聊天里的图片卡片，
-        // 工作图（show_to_user=false）不发卡片，避免每张中间图都刷屏（5.10.1）。
-        command = if (showToUser) imageDisplayPayload(image) else null,
+        // 记录恒生成；show_to_user=true 才复制文件并外露成卡片。
+        command = imageDisplayPayload("read_image", listOf(LoadedImage(source, image)), showToUser),
     )
 
     /** 单张读取/解码链的结果：read_image 与 read_images 共用 [readOne]，行为保持一致。 */
@@ -210,34 +210,42 @@ internal class AgentImageTools(
         }
     }
 
+    /** 一张读到的图与它的来源路径——`card=false` 时负载里记录的就是这个路径。 */
+    private data class LoadedImage(
+        val sourcePath: String,
+        val image: AgentModelClient.ModelImage,
+    )
+
     /**
-     * 把读到的图片落盘并生成展示负载（单图重载）。
-     * 落盘失败时**不阻断模型读图**（image 仍作为视觉附件交给模型），只是聊天里少一张展示卡片。
+     * 生成工具调用的展示负载（**每次读图都生成**，工具块才能展开看到读了什么）。
+     *
+     * - [card]=true：把图复制进 `files/image_display/`，缓存文件供图片卡片渲染（要显示就必须有持久文件）
+     * - [card]=false：不复制，负载里只记源路径 —— 有记录、零缓存占用
+     *
+     * 复制失败时**不阻断模型读图**（图仍作为视觉附件交给模型），只是少了卡片。
      */
-    private fun imageDisplayPayload(image: AgentModelClient.ModelImage): String? =
-        imageDisplayPayload(source = "read_image", images = listOf(image))
-
-    /** 多图重载（read_images）：payload.images 顺序与读取顺序（paths）一致。 */
-    private fun imageDisplayPayload(images: List<AgentModelClient.ModelImage>): String? =
-        imageDisplayPayload(source = "read_images", images = images)
-
     private fun imageDisplayPayload(
         source: String,
-        images: List<AgentModelClient.ModelImage>,
+        loaded: List<LoadedImage>,
+        card: Boolean,
     ): String? {
-        val items = images.mapNotNull { image ->
-            val persistedPath = ImageDisplayStore.save(context, image) ?: return@mapNotNull null
+        val items = loaded.mapNotNull { entry ->
+            val filePath = if (card) {
+                ImageDisplayStore.save(context, entry.image) ?: return@mapNotNull null
+            } else {
+                entry.sourcePath
+            }
             ImageDisplayPayload.Item(
-                // 文件名由 save() 用 UUID 生成，唯一且可读；比 hashCode 抗碰撞。
-                id = File(persistedPath).name,
-                filePath = persistedPath,
-                mimeType = image.mimeType,
-                width = image.width ?: 0,
-                height = image.height ?: 0,
+                // card=true 时文件名由 save() 用 UUID 生成，唯一且可读；card=false 时用源文件名。
+                id = File(filePath).name,
+                filePath = filePath,
+                mimeType = entry.image.mimeType,
+                width = entry.image.width ?: 0,
+                height = entry.image.height ?: 0,
             )
         }
         if (items.isEmpty()) return null
-        return ImageDisplayPayload(source = source, images = items).encode()
+        return ImageDisplayPayload(source = source, images = items, card = card).encode()
     }
 
     private fun copyAsApp(
@@ -340,17 +348,7 @@ internal class AgentImageTools(
         ContentUri,
     }
 
-    /**
-     * 意图兜底：用户明确说「给我看／发我」时，即使模型漏传 show_to_user=true 也发出去。
-     * 只做加法不做减法——模型显式传 true 不受影响；传 false 但用户要图时以用户为准。
-     */
-    private fun wantsImage(text: String): Boolean =
-        text.isNotBlank() && IMAGE_REQUEST.containsMatchIn(text)
-
     private companion object {
-        /** 用户明确要图的措辞（意图兜底用，宁可窄一点也不要误判）。 */
-        val IMAGE_REQUEST = Regex("给我看|发给我|发我|展示给|让我看看|把图发|给我发|看下这张|看看这张")
-
         const val READ_TIMEOUT_MS = 15_000L
         const val MAX_BATCH_IMAGES = 6
     }
