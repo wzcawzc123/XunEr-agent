@@ -78,34 +78,26 @@ internal fun ImageMessageCard(
     val messageId = message.id
     // 多图 deck 当前落点页：保存/分享必须作用于用户正看的那张，而不是固定第 1 张。
     var deckPage by remember(messageId) { mutableIntStateOf(0) }
+    // 组合期取资源串（lint：LocalContext.getString 不感知配置变更）。
+    val savedText = stringResource(R.string.ui_misc_image_saved_gallery)
+    val saveFailedText = stringResource(R.string.ui_misc_save_failed_retry)
+    val shareFailedText = stringResource(R.string.ui_misc_share_failed)
 
     fun save(index: Int) {
         GeneratedImageStore.saveToSystemGallery(context, items[index].filePath)
             .onSuccess {
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.ui_misc_image_saved_gallery),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                Toast.makeText(context, savedText, Toast.LENGTH_SHORT).show()
             }
             .onFailure {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.ui_misc_save_failed_retry),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                Toast.makeText(context, saveFailedText, Toast.LENGTH_SHORT).show()
             }
     }
 
     fun share(index: Int) {
         GeneratedImageStore.shareImage(context, items[index].filePath)
             .onFailure {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.ui_misc_share_failed),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                Toast.makeText(context, shareFailedText, Toast.LENGTH_SHORT).show()
             }
     }
 
