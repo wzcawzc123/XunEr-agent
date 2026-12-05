@@ -1068,6 +1068,14 @@ internal fun List<AgentChatMessageUi>.toTimelineEntries(
         if (message.isWorkProcessMessage()) {
             workMessages += message
         } else {
+            // 带展示负载的图片工具（show_to_user=true）：**拆两半**渲染——
+            // 工具调用本身作为一个轻量条目并入工作块（折叠，展开才见「调用 read_image」），
+            // 图片卡片单独外露。这样既保持上游「工作过程折叠」的形态，又能让用户直接看到图。
+            // 轻量副本清空 command（即 payload），避免工作块展开后又渲染一遍卡片；
+            // id 加后缀保证列表 key 不冲突。
+            if (message is ToolActivityMessageUi && message.isImageDisplayTool()) {
+                workMessages += message.copy(id = "${message.id}#tool", command = null)
+            }
             flushWorkProcess()
             add(AgentTimelineEntry.Message(message))
         }
