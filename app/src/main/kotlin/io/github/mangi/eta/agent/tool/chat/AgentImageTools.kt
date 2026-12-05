@@ -24,11 +24,12 @@ internal class AgentImageTools(
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
     private val imageBudgetProvider: () -> ModelImageBudget = { ModelImageBudget.DEFAULT },
 ) {
-    fun readImage(args: JSONObject): AgentModelClient.ToolResult {
+    fun readImage(args: JSONObject, requestText: String = ""): AgentModelClient.ToolResult {
         val source = args.getString("path").removePrefix("file://")
         // 是否在对话中展示给用户：调试/中间工作图不生成展示卡片（默认 false），
         // 只有最终结果图或用户要看的图才置 true（5.10.1 按用户需求收敛发图频率）。
-        val showToUser = args.optBoolean("show_to_user", false)
+        // 意图兜底：模型忘了传时，用户明确说「给我看」仍然发出去。
+        val showToUser = args.optBoolean("show_to_user", false) || wantsImage(requestText)
         return when (val outcome = readOne(source, imageBudgetProvider())) {
             is ReadOutcome.Success -> successResult(outcome.source, outcome.image, showToUser)
             is ReadOutcome.Failure -> sensitive(error(outcome.code, outcome.message))
@@ -43,7 +44,7 @@ internal class AgentImageTools(
      * 被截断的图片在 content 里明示「已省略 N 张」并逐张列出路径，不静默丢；
      * 部分失败时成功的照常返回，失败逐张注明路径与原因。
      */
-    fun readImages(args: JSONObject): AgentModelClient.ToolResult {
+    fun readImages(args: JSONObject, requestText: String = ""): AgentModelClient.ToolResult {
         val paths = args.optJSONArray("paths")
         if (paths == null || paths.length() == 0) {
             return sensitive(error("INVALID_ARGUMENT", "paths 必须是 1~$MAX_BATCH_IMAGES 项的字符串数组"))
@@ -51,7 +52,7 @@ internal class AgentImageTools(
         if (paths.length() > MAX_BATCH_IMAGES) {
             return sensitive(error("INVALID_ARGUMENT", "paths 一次最多 $MAX_BATCH_IMAGES 项"))
         }
-        val showToUser = args.optBoolean("show_to_user", false)
+        val showToUser = args.optBoolean("show_to_user", false) || wantsImage(requestText)
         val budget = imageBudgetProvider()
         val images = mutableListOf<AgentModelClient.ModelImage>()
         val failures = JSONArray()
@@ -339,7 +340,17 @@ internal class AgentImageTools(
         ContentUri,
     }
 
+    /**
+     * 意图兜底：用户明确说「给我看／发我」时，即使模型漏传 show_to_user=true 也发出去。
+     * 只做加法不做减法——模型显式传 true 不受影响；传 false 但用户要图时以用户为准。
+     */
+    private fun wantsImage(text: String): Boolean =
+        text.isNotBlank() && IMAGE_REQUEST.containsMatchIn(text)
+
     private companion object {
+        /** 用户明确要图的措辞（意图兜底用，宁可窄一点也不要误判）。 */
+        val IMAGE_REQUEST = Regex("给我看|发给我|发我|展示给|让我看看|把图发|给我发|看下这张|看看这张")
+
         const val READ_TIMEOUT_MS = 15_000L
         const val MAX_BATCH_IMAGES = 6
     }
