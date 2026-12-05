@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.media.ImageDisplayPayload
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.ui.markdown.StreamingMarkdownState
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
@@ -255,11 +256,19 @@ private fun AgentWorkStepNode(
                 tone = message.status.nodeTone(),
                 isLast = isLast,
             ) {
-                ToolActivityRow(
-                    message = message,
-                    onOpenBrowser = onOpenBrowser,
-                    showBrowserShortcut = message.id == currentBrowserMessageId,
-                )
+                // 带图片负载的行（调试图、以及超出每轮上限被折叠的结果图）：
+                // 展开工作过程就直接看到缩略图，不再套一层「点行 → 再展开」——
+                // 「折叠进工作过程」只应该多一层点击。
+                val payload = remember(message.command) { message.imageDisplayPayload() }
+                if (payload != null) {
+                    WorkImageRow(message = message, items = payload.images)
+                } else {
+                    ToolActivityRow(
+                        message = message,
+                        onOpenBrowser = onOpenBrowser,
+                        showBrowserShortcut = message.id == currentBrowserMessageId,
+                    )
+                }
             }
 
             is ThinkingMessageUi -> WorkTimelineNode(
@@ -291,6 +300,39 @@ private fun AgentWorkStepNode(
 
             else -> Unit
         }
+    }
+}
+
+/**
+ * 工作过程里的一张图片行：标题（工具名 · 张数）+ 缩略图条。
+ *
+ * 缩略图点开进全屏预览（与结果卡片共用同一个预览器），所以折叠起来的调试图
+ * 既不占消息流，也随时能看到真图。
+ */
+@Composable
+private fun WorkImageRow(
+    message: ToolActivityMessageUi,
+    items: List<ImageDisplayPayload.Item>,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 6.dp),
+    ) {
+        Text(
+            text = pluralStringResource(
+                R.plurals.work_image_row_title,
+                items.size,
+                toolDisplayName(message.toolName),
+                items.size,
+            ),
+            style = MiuixTheme.textStyles.footnote2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        WorkImageStrip(items = items, groupKey = message.id)
     }
 }
 

@@ -24,21 +24,22 @@ internal class AgentImageTools(
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
     private val imageBudgetProvider: () -> ModelImageBudget = { ModelImageBudget.DEFAULT },
 ) {
-    fun readImage(args: JSONObject, requestText: String = ""): AgentModelClient.ToolResult {
+    fun readImage(args: JSONObject): AgentModelClient.ToolResult {
         val source = args.getString("path").removePrefix("file://")
-        // 是否在对话中展示给用户：调试/中间工作图不生成展示卡片（默认 false），
-        // 只有最终结果图或用户要看的图才置 true（5.10.1 按用户需求收敛发图频率）。
-        // 意图兜底：模型忘了传时，用户明确说「给我看」仍然发出去。
-        val showToUser = args.optBoolean("show_to_user", false) || wantsImage(requestText)
+        // 展示位置由模型显式声明（result = 给用户看的结果图，debug = 自己检查的工作图）。
+        // 这里**不做**基于用户措辞的意图兜底：5.12.1 的关键词兜底在真实对话里被证明会误触发
+        // （用户话里恰好出现「给我看」就把调试帧当成结果图发出去）。漏传一律按 debug 保守处理，
+        // 并在回执里明确告知模型，由模型自己补一次调用。
+        val request = requestedVisibility(args)
         return when (val outcome = readOne(source, imageBudgetProvider())) {
-            is ReadOutcome.Success -> successResult(outcome.source, outcome.image, showToUser)
+            is ReadOutcome.Success -> successResult(outcome.source, outcome.image, request)
             is ReadOutcome.Failure -> sensitive(error(outcome.code, outcome.message))
         }
     }
 
     /**
      * 一次读取多张图片（read_image 的批量版）：成功的全部作为视觉附件交给模型，
-     * show_to_user=true 时在对话里合成**一个**可翻页的牌堆卡片，payload.images 顺序与 paths 一致。
+     * visibility=result 时在对话里合成**一个**可翻页的牌堆卡片，payload.images 顺序与 paths 一致。
      *
      * 预算闸门：累计编码字节超过单请求图片预算（budget.maxEncodedBytes）即截断，
      * 被截断的图片在 content 里明示「已省略 N 张」并逐张列出路径，不静默丢；
@@ -52,7 +53,7 @@ internal class AgentImageTools(
         if (paths.length() > MAX_BATCH_IMAGES) {
             return sensitive(error("INVALID_ARGUMENT", "paths 一次最多 $MAX_BATCH_IMAGES 项"))
         }
-        val showToUser = args.optBoolean("show_to_user", false) || wantsImage(requestText)
+        val request = requestedVisibility(args)
         val budget = imageBudgetProvider()
         val images = mutableListOf<AgentModelClient.ModelImage>()
         val failures = JSONArray()
@@ -90,8 +91,13 @@ internal class AgentImageTools(
             .put("tool", "read_images")
             .put("count", images.size)
             .put("requested", paths.length())
-            .put("show_to_user", showToUser)
+            .put("visibility", request.visibilityCode)
             .put("image_attached", images.isNotEmpty())
+        // 不能复用 note 键：省略提示（omitted）也用 note，会互相覆盖。
+        if (request.defaulted) {
+            content.put("visibility_defaulted", true)
+            content.put("visibility_hint", VISIBILITY_DEFAULTED_HINT)
+        }
         if (failures.length() > 0) content.put("failures", failures)
         if (omitted.length() > 0) {
             content.put("omitted", omitted)
@@ -104,28 +110,35 @@ internal class AgentImageTools(
         return sensitive(
             content = content.toString(),
             images = images,
-            // 与 read_image 同一语义：只有用户要看的图才发卡片，多张合成一个牌堆（5.11.0）。
-            command = if (showToUser) imageDisplayPayload(images) else null,
+            // 结果图与调试图**都**生成展示负载（5.13.0）：位置由 payload.visibility 决定，
+            // 结果的 UI 投影决定外露成卡片还是折叠进工作过程。这样调试图展开后仍是真图，
+            // 且两者共用同一份缓存（files/image_display），不重复落盘、不重复下载。
+            command = imageDisplayPayload(images, request.visibilityCode),
         )
     }
 
     private fun successResult(
         source: String,
         image: AgentModelClient.ModelImage,
-        showToUser: Boolean,
-    ): AgentModelClient.ToolResult = sensitive(
-        content = JSONObject()
+        request: VisibilityRequest,
+    ): AgentModelClient.ToolResult {
+        val content = JSONObject()
             .put("ok", true)
             .put("tool", "read_image")
             .put("path", source)
             .put("image_attached", true)
-            .put("show_to_user", showToUser)
-            .toString(),
-        images = listOf(image),
-        // 展示负载只在用户可见时生成：command 驱动聊天里的图片卡片，
-        // 工作图（show_to_user=false）不发卡片，避免每张中间图都刷屏（5.10.1）。
-        command = if (showToUser) imageDisplayPayload(image) else null,
-    )
+            .put("visibility", request.visibilityCode)
+        if (request.defaulted) {
+            content.put("visibility_defaulted", true)
+            content.put("visibility_hint", VISIBILITY_DEFAULTED_HINT)
+        }
+        return sensitive(
+            content = content.toString(),
+            images = listOf(image),
+            // 与 read_images 同一语义：负载恒生成，外露与否交给 UI 投影按 visibility 判定。
+            command = imageDisplayPayload(image, request.visibilityCode),
+        )
+    }
 
     /** 单张读取/解码链的结果：read_image 与 read_images 共用 [readOne]，行为保持一致。 */
     private sealed interface ReadOutcome {
@@ -212,18 +225,20 @@ internal class AgentImageTools(
 
     /**
      * 把读到的图片落盘并生成展示负载（单图重载）。
-     * 落盘失败时**不阻断模型读图**（image 仍作为视觉附件交给模型），只是聊天里少一张展示卡片。
+     * 落盘失败时**不阻断模型读图**（image 仍作为视觉附件交给模型），
+     * 只是界面里少一处可看的图（结果卡片 / 工作过程缩略图）。
      */
-    private fun imageDisplayPayload(image: AgentModelClient.ModelImage): String? =
-        imageDisplayPayload(source = "read_image", images = listOf(image))
+    private fun imageDisplayPayload(image: AgentModelClient.ModelImage, visibility: String): String? =
+        imageDisplayPayload(source = "read_image", images = listOf(image), visibility = visibility)
 
     /** 多图重载（read_images）：payload.images 顺序与读取顺序（paths）一致。 */
-    private fun imageDisplayPayload(images: List<AgentModelClient.ModelImage>): String? =
-        imageDisplayPayload(source = "read_images", images = images)
+    private fun imageDisplayPayload(images: List<AgentModelClient.ModelImage>, visibility: String): String? =
+        imageDisplayPayload(source = "read_images", images = images, visibility = visibility)
 
     private fun imageDisplayPayload(
         source: String,
         images: List<AgentModelClient.ModelImage>,
+        visibility: String,
     ): String? {
         val items = images.mapNotNull { image ->
             val persistedPath = ImageDisplayStore.save(context, image) ?: return@mapNotNull null
@@ -237,7 +252,7 @@ internal class AgentImageTools(
             )
         }
         if (items.isEmpty()) return null
-        return ImageDisplayPayload(source = source, images = items).encode()
+        return ImageDisplayPayload(source = source, images = items, visibility = visibility).encode()
     }
 
     private fun copyAsApp(
@@ -341,18 +356,43 @@ internal class AgentImageTools(
     }
 
     /**
-     * 意图兜底：用户明确说「给我看／发我」时，即使模型漏传 show_to_user=true 也发出去。
-     * 只做加法不做减法——模型显式传 true 不受影响；传 false 但用户要图时以用户为准。
+     * 模型声明的展示位置。**只认参数，不猜意图**：
+     * 显式 result → 结果卡片；显式 debug → 工作过程；缺失、空串、大小写不同、未知值
+     * → 一律 debug（[VisibilityRequest.defaulted] 标记，由回执提示模型补一次调用）。
+     *
+     * 之前那种「用户措辞命中关键词就强行发图」的兜底已删除：它在真实对话里会把
+     * 一句恰好含「给我看」的普通叙述变成一次刷屏，且模型永远不知道自己被覆盖了。
      */
-    private fun wantsImage(text: String): Boolean =
-        text.isNotBlank() && IMAGE_REQUEST.containsMatchIn(text)
+    private fun requestedVisibility(args: JSONObject): VisibilityRequest =
+        when (args.optString("visibility").trim().lowercase()) {
+            ImageDisplayPayload.VISIBILITY_RESULT -> VisibilityRequest(
+                visibilityCode = ImageDisplayPayload.VISIBILITY_RESULT,
+                defaulted = false,
+            )
+            ImageDisplayPayload.VISIBILITY_DEBUG -> VisibilityRequest(
+                visibilityCode = ImageDisplayPayload.VISIBILITY_DEBUG,
+                defaulted = false,
+            )
+            else -> VisibilityRequest(
+                visibilityCode = ImageDisplayPayload.VISIBILITY_DEBUG,
+                defaulted = true,
+            )
+        }
+
+    /** 一次调用的展示位置声明；[defaulted] 表示模型没给合法值、走了保守默认。 */
+    private data class VisibilityRequest(
+        val visibilityCode: String,
+        val defaulted: Boolean,
+    )
 
     private companion object {
-        /** 用户明确要图的措辞（意图兜底用，宁可窄一点也不要误判）。 */
-        val IMAGE_REQUEST = Regex("给我看|发给我|发我|展示给|让我看看|把图发|给我发|看下这张|看看这张")
-
         const val READ_TIMEOUT_MS = 15_000L
         const val MAX_BATCH_IMAGES = 6
+
+        /** 漏传 visibility 时回执里给模型的话：说清后果与纠正方式，而不是含糊报错。 */
+        const val VISIBILITY_DEFAULTED_HINT =
+            "未收到合法的 visibility 参数，本次按 debug 处理（图会折叠进工作过程，用户需展开才能看到）。" +
+                "若这是要给用户看的结果图，请用 visibility=\"result\" 重新调用一次。"
     }
 }
 

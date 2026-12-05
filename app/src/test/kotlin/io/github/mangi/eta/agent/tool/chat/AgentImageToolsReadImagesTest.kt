@@ -27,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * 锁死 read_images 批量读图工具的三条核心契约：
- *  1. 多图 payload 顺序与 paths 一致，show_to_user=false 不发卡片、true 发一张含全部图的牌堆；
+ *  1. 多图 payload 顺序与 paths 一致；visibility=result 发一张含全部图的牌堆，debug 也生成负载（供工作过程展开看真图）；
  *  2. 预算闸门：累计字节超单请求图片预算时截断，content 明示「已省略 N 张」，不静默丢；
  *  3. 部分失败：成功的照常返回，失败逐张注明原因。
  *
@@ -98,7 +98,7 @@ internal class AgentImageToolsReadImagesTest {
         val second = writeJpeg(320, 240, "second")
         val third = writeJpeg(800, 600, "third")
         val args = pathsArray(first.absolutePath, second.absolutePath, third.absolutePath)
-            .put("show_to_user", true)
+            .put("visibility", "result")
 
         val result = tools().readImages(args)
 
@@ -115,30 +115,75 @@ internal class AgentImageToolsReadImagesTest {
     }
 
     @Test
-    fun showToUserFalseReturnsImagesWithoutCommand() {
+    fun missingVisibilityFallsBackToDebugButStillBuildsPayload() {
         val first = writeJpeg(640, 480, "plain1")
         val second = writeJpeg(320, 240, "plain2")
         val args = pathsArray(first.absolutePath, second.absolutePath)
 
         val result = tools().readImages(args)
 
-        assertNull("show_to_user 默认 false 时不得发展示卡片", result.command)
+        // 5.13.0：漏传 visibility 一律按 debug 保守处理——不再用关键词兜底猜用户意图
+        // （5.12.1 的关键词兜底在真实对话里会误触发）。图不丢：负载照常生成，
+        // 折叠进工作过程后展开即可看到真图。
+        val payload = ImageDisplayPayload.decode(result.command)
+        assertEquals("debug", payload?.visibility)
+        assertEquals(2, payload?.images?.size)
         assertEquals(2, result.images.size)
-        assertFalse(JSONObject(result.content).getBoolean("show_to_user"))
+        val content = JSONObject(result.content)
+        assertEquals("debug", content.getString("visibility"))
+        assertTrue("必须告知模型走了默认值", content.getBoolean("visibility_defaulted"))
+        assertTrue(content.getString("visibility_hint").contains("result"))
     }
 
     @Test
-    fun showToUserTrueCommandContainsAllImages() {
+    fun debugVisibilityKeepsFullPayloadForWorkProcessThumbnails() {
+        val first = writeJpeg(640, 480, "debug1")
+        val second = writeJpeg(320, 240, "debug2")
+        val args = pathsArray(first.absolutePath, second.absolutePath)
+            .put("visibility", "debug")
+
+        val result = tools().readImages(args)
+
+        // debug 与 result 走同一条缓存落盘链路（files/image_display），
+        // 所以展开工作过程时是真图，不是占位。
+        val payload = ImageDisplayPayload.decode(result.command)
+        assertEquals("debug", payload?.visibility)
+        assertEquals(listOf(640, 320), payload?.images?.map { it.width })
+        assertEquals(2, result.images.size)
+        val content = JSONObject(result.content)
+        assertEquals("debug", content.getString("visibility"))
+        assertFalse("显式传值时不得标记为默认", content.has("visibility_defaulted"))
+    }
+
+    @Test
+    fun resultVisibilityMarksPayloadForDeckCard() {
         val first = writeJpeg(640, 480, "show1")
         val second = writeJpeg(320, 240, "show2")
         val args = pathsArray(first.absolutePath, second.absolutePath)
-            .put("show_to_user", true)
+            .put("visibility", "result")
 
         val result = tools().readImages(args)
 
         val payload = ImageDisplayPayload.decode(result.command)
+        assertEquals("result", payload?.visibility)
         assertEquals(2, payload?.images?.size)
         assertEquals(2, result.images.size)
+        assertEquals("result", JSONObject(result.content).getString("visibility"))
+    }
+
+    @Test
+    fun invalidVisibilityValueIsTreatedAsUnspecified() {
+        val first = writeJpeg(640, 480, "bad1")
+        val args = pathsArray(first.absolutePath)
+            .put("visibility", "RESULT")  // 大小写不同：按规范化后匹配，仍接受
+
+        val accepted = tools().readImages(args)
+        assertEquals("result", ImageDisplayPayload.decode(accepted.command)?.visibility)
+
+        val bogus = pathsArray(first.absolutePath).put("visibility", "preview")
+        val fallback = tools().readImages(bogus)
+        assertEquals("debug", ImageDisplayPayload.decode(fallback.command)?.visibility)
+        assertTrue(JSONObject(fallback.content).getBoolean("visibility_defaulted"))
     }
 
     @Test
@@ -154,7 +199,7 @@ internal class AgentImageToolsReadImagesTest {
         val tightBudget = ModelImageBudget(maxEncodedBytes = bytes[0] + bytes[1])
 
         val args = pathsArray(first.absolutePath, second.absolutePath, third.absolutePath)
-            .put("show_to_user", true)
+            .put("visibility", "result")
         val result = tools(budget = tightBudget).readImages(args)
 
         val content = JSONObject(result.content)
@@ -180,7 +225,7 @@ internal class AgentImageToolsReadImagesTest {
             files += it
         }
         val args = pathsArray(good.absolutePath, missing.absolutePath, notAnImage.absolutePath)
-            .put("show_to_user", true)
+            .put("visibility", "result")
 
         val result = tools().readImages(args)
 
@@ -233,15 +278,33 @@ internal class AgentImageToolsReadImagesTest {
     }
 
     @Test
-    fun singleReadImageBehaviorUnchangedByTheRefactor() {
-        // readOne 抽取后 read_image 的对外契约不动：单图、默认无 command、content 同构。
+    fun singleReadImageDefaultsToDebugWithoutVisibility() {
+        // readOne 抽取后 read_image 的对外契约不动：单图、content 同构；
+        // 5.13.0 起负载恒生成，漏传 visibility 按 debug 保守处理（不再靠关键词猜意图）。
         val file = writeJpeg(640, 480, "single")
         val result = tools().readImage(JSONObject().put("path", file.absolutePath))
 
         val content = JSONObject(result.content)
         assertTrue(content.getBoolean("ok"))
         assertEquals("read_image", content.getString("tool"))
+        assertEquals("debug", content.getString("visibility"))
+        assertTrue(content.getBoolean("visibility_defaulted"))
         assertEquals(1, result.images.size)
-        assertNull(result.command)
+        assertEquals("debug", ImageDisplayPayload.decode(result.command)?.visibility)
+    }
+
+    @Test
+    fun singleReadImageExposesCardWhenDeclaredResult() {
+        val file = writeJpeg(640, 480, "single-result")
+        val result = tools().readImage(
+            JSONObject().put("path", file.absolutePath).put("visibility", "result"),
+        )
+
+        val content = JSONObject(result.content)
+        assertEquals("result", content.getString("visibility"))
+        assertFalse(content.has("visibility_defaulted"))
+        val payload = ImageDisplayPayload.decode(result.command)
+        assertEquals("result", payload?.visibility)
+        assertEquals(listOf(640), payload?.images?.map { it.width })
     }
 }

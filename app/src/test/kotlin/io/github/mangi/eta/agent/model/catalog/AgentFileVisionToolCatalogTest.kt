@@ -16,7 +16,7 @@ class AgentFileVisionToolCatalogTest {
     }
 
     @Test
-    fun readImageExposesOptionalShowToUserToggle() {
+    fun readImageRequiresVisibilityEnum() {
         val tools = AgentToolCatalog.build(terminalTools = true, browserTools = false)
         val readImage = (0 until tools.length())
             .map(tools::getJSONObject)
@@ -24,14 +24,18 @@ class AgentFileVisionToolCatalogTest {
             .getJSONObject("function")
         val params = readImage.getJSONObject("parameters")
         val properties = params.getJSONObject("properties")
-        assertTrue(properties.has("show_to_user"))
-        assertEquals("boolean", properties.getJSONObject("show_to_user").getString("type"))
-        // 展示开关必须是可选参数（默认不展示），老调用不带该参数也能工作。
-        assertFalse(params.getJSONArray("required").toString().contains("show_to_user"))
+        assertTrue(properties.has("visibility"))
+        val visibility = properties.getJSONObject("visibility")
+        assertEquals("string", visibility.getString("type"))
+        // 枚举而不是 boolean：默认值不再靠猜，非法值由校验器按 enum 拒绝并列出合法取值。
+        assertEquals(listOf("result", "debug"), visibility.getJSONArray("enum").stringList())
+        // 必填：漏传即在 schema 层暴露，别再靠关键词兜底猜用户意图（5.12.1 的教训）。
+        assertTrue(params.getJSONArray("required").toString().contains("visibility"))
+        assertTrue(readImage.getString("description").contains("visibility"))
     }
 
     @Test
-    fun readImagesExposesCappedPathsArrayAndOptionalShowToUserToggle() {
+    fun readImagesExposesCappedPathsArrayAndVisibilityEnum() {
         val tools = AgentToolCatalog.build(terminalTools = true, browserTools = false)
         val readImages = (0 until tools.length())
             .map(tools::getJSONObject)
@@ -47,10 +51,11 @@ class AgentFileVisionToolCatalogTest {
         assertEquals(1_024, paths.getJSONObject("items").getInt("maxLength"))
         assertEquals(6, paths.getInt("maxItems"))
 
-        assertTrue(properties.has("show_to_user"))
-        assertEquals("boolean", properties.getJSONObject("show_to_user").getString("type"))
-        assertFalse(params.getJSONArray("required").toString().contains("show_to_user"))
-        assertTrue(params.getJSONArray("required").toString().contains("paths"))
+        assertTrue(properties.has("visibility"))
+        assertEquals(listOf("result", "debug"), properties.getJSONObject("visibility").getJSONArray("enum").stringList())
+        val required = params.getJSONArray("required").toString()
+        assertTrue(required.contains("visibility"))
+        assertTrue(required.contains("paths"))
     }
 
     @Test
@@ -89,6 +94,8 @@ class AgentFileVisionToolCatalogTest {
             deviceSensitiveReadTools = sensitiveReads,
             deviceSensitiveActionTools = false,
         ).toolNames()
+
+    private fun JSONArray.stringList(): List<String> = (0 until length()).map { optString(it) }
 
     private fun JSONArray.toolNames(): Set<String> =
         (0 until length()).mapTo(mutableSetOf()) { index ->
