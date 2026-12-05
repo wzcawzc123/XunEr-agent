@@ -62,23 +62,23 @@ internal fun List<AgentChatMessageUi>.toWorkSteps(): List<AgentWorkStep> = build
 private val UNGROUPED_TOOLS = setOf("browser_use", "subagent")
 
 /**
- * 图片类工具（read_image、image_search 等）的结果要在消息流里渲染成图片卡片，
- * 不能被收进「工作过程」折叠块或同名工具分组，否则图片永远不可见（v5.9.0 真机 bug）。
- * 工具名命中即放行（执行中 command 尚未写入时也保持位置稳定）；payload 检查作为
- * 其他会产出图片的工具的泛化兜底。
+ * 图片类结果要在消息流里渲染成图片卡片时，不能被收进「工作过程」折叠块或同名工具分组，
+ * 否则图片永远不可见（v5.9.0 真机 bug）。
+ *
+ * 判定按 **payload** 而非工具名（5.11.0 发图语义）：只有真正在对话中展示的图
+ * （show_to_user=true，command 带展示负载）才放行成卡片；工作图（show_to_user=false、
+ * command 为空）回归上游样式——折叠进工作块当占位行，消息流保持干净。
  *
  * 性能：本判定在时间线每次重组都会对全部工具消息求值，payload 解码（JSON 解析）
  * 不能对每条命令都跑——先做廉价子串预筛，命中 `images` 键才真正解码。
  */
 internal fun ToolActivityMessageUi.isImageDisplayTool(): Boolean =
-    toolName in IMAGE_DISPLAY_TOOL_NAMES ||
-        ImageSearch.isTool(toolName) ||
+    ImageSearch.isTool(toolName) ||
         (
             command?.contains(IMAGE_PAYLOAD_HINT) == true &&
                 ImageDisplayPayload.decode(command)?.images?.isNullOrEmpty() == false
         )
 
-private val IMAGE_DISPLAY_TOOL_NAMES = setOf("read_image", "read_images")
 private const val IMAGE_PAYLOAD_HINT = "\"images\""
 
 /** 折叠后的工作过程摘要所需计数。 */

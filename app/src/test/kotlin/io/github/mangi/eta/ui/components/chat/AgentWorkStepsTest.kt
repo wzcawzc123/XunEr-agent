@@ -46,19 +46,27 @@ class AgentWorkStepsTest {
     }
 
     @Test
-    fun imageDisplayToolsStayIndividualAndOutOfGroups() {
+    fun workImagesFoldIntoGroupsWhileDisplayedImagesStayIndividual() {
+        val payload = ImageDisplayPayload(
+            images = listOf(
+                ImageDisplayPayload.Item(id = "a.jpg", filePath = "/tmp/a.jpg", mimeType = "image/jpeg"),
+            ),
+        )
         val steps = listOf(
             tool("r1", "read_image"),
             tool("r2", "read_image"),
-            tool("b1", "read_images"),
-            tool("b2", "read_images"),
+            tool("d1", "read_images", command = payload.encode()),
             tool("s1", "image_search"),
             tool("t1", "read_file"),
         ).toWorkSteps()
 
-        // read_image / read_images / image_search 各自单独成条，read_file 正常成组不受影响。
-        assertEquals(6, steps.size)
-        assertTrue(steps.all { it is AgentWorkStep.Single })
+        // 5.11.0 发图语义：无展示负载的工作图（show_to_user=false）回归上游样式
+        // 折叠进同名工具分组；带展示负载的图与搜图各自单独成条；普通工具不受影响。
+        assertEquals(4, steps.size)
+        assertTrue(steps[0] is AgentWorkStep.ToolGroup)   // r1+r2 工作图成组
+        assertTrue(steps[1] is AgentWorkStep.Single)      // d1 展示图
+        assertTrue(steps[2] is AgentWorkStep.Single)      // s1 搜图
+        assertTrue(steps[3] is AgentWorkStep.Single)      // t1 单个普通工具
     }
 
     @Test
