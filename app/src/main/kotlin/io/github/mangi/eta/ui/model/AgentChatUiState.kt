@@ -77,7 +77,13 @@ data class AgentMessageUi(
     val candidateCount: Int = 1,
     val selectedCandidate: Int = 0,
     val sources: List<MessageSourceUi> = emptyList(),
+    /** 内部上下文压缩归档卡：只供模型上下文与压缩历史对话框，不进可见聊天流。 */
+    val contextSummary: Boolean = false,
 ) : AgentChatMessageUi
+
+/** 可见消息列表装配：归档摘要卡（`contextSummary`）绝不进聊天时间线；压缩历史对话框读 history，不受影响。 */
+internal fun List<AgentChatMessageUi>.withoutContextSummaries(): List<AgentChatMessageUi> =
+    filterNot { it is AgentMessageUi && it.contextSummary }
 
 enum class SystemNoticeCode(val wireValue: String) {
     Stopped("stopped"),

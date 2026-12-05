@@ -17,6 +17,7 @@ import org.json.JSONObject
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
 import io.github.mangi.eta.agent.model.format.CitationFormatter
 import io.github.mangi.eta.agent.model.format.CitationSource
+import io.github.mangi.eta.agent.media.ModelImageBudget
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentModelRetry
@@ -215,7 +216,7 @@ internal class AgentLoop(
                 pendingEmptyRoundNudge = null
                 requestMessages = JSONArray().also { merged ->
                     for (index in 0 until requestMessages.length()) merged.put(requestMessages.get(index))
-                    merged.put(AgentConversationCodec.userTextMessage(nudge))
+                    merged.put(AgentConversationCodec.userTextMessage(nudge).put("_eta_nudge", true))
                 }
             }
             var roundInputTokens: Int? = null
@@ -970,10 +971,40 @@ internal class AgentLoop(
         }
 
         // 工具截图是瞬时观察，不是会话资产。下一次思考消费后立即删除。
-        if (provider.capabilities.toolResultImages) {
-            pendingToolResultImages = imageOutcomes.associate { it.call.id to it.result.images }
+        // 预算闸门：并行多图会叠加进同一请求，超过单请求图片预算（Anthropic 约 3.67MB、
+        // 其余渠道约 8MB）或单批张数上限时，多出的图片截断并明示省略数量，不静默丢。
+        val requestImageBudget = ModelImageBudget.forProviderType(config.providerType)
+        var keptBytes = 0
+        var keptCount = 0
+        var omittedImages = 0
+        val keptOutcomeImages = imageOutcomes.map { outcome ->
+            val kept = outcome.result.images.filter { image ->
+                if (keptCount >= MAX_REQUEST_IMAGES || keptBytes + image.bytes > requestImageBudget.maxEncodedBytes) {
+                    omittedImages += 1
+                    false
+                } else {
+                    keptCount += 1
+                    keptBytes += image.bytes
+                    true
+                }
+            }
+            outcome to kept
+        }
+        val keptOutcomes = keptOutcomeImages.filter { (_, kept) -> kept.isNotEmpty() }
+        val omissionNote = if (omittedImages > 0) {
+            "\n（已省略 $omittedImages 张（超出单请求图片预算））"
         } else {
-            val images = imageOutcomes.flatMap { outcome -> outcome.result.images }
+            ""
+        }
+        if (provider.capabilities.toolResultImages) {
+            pendingToolResultImages = keptOutcomes.associate { (outcome, kept) -> outcome.call.id to kept }
+            if (omittedImages > 0) {
+                pendingToolImageMessage = AgentConversationCodec.userTextMessage(
+                    "图片观察：已省略 $omittedImages 张（超出单请求图片预算）。",
+                ).put("_eta_observation", true).also(messages::put)
+            }
+        } else {
+            val images = keptOutcomes.flatMap { (_, kept) -> kept }
             val toolNames = imageOutcomes
                 .map { outcome -> outcome.call.name }
                 .distinct()
@@ -981,7 +1012,7 @@ internal class AgentLoop(
             pendingToolImageMessage = AgentMessage.user(
                 text = "图片观察：以下 ${images.size} 张图片是工具 $toolNames 刚刚实际返回的结果，" +
                     "是本次对话中最新的图片内容。用户之前发送的附件图片不是工具返回，不要把它们当成工具结果。" +
-                    "若与历史图片或用户附件混淆，以本条消息内的图片为准。",
+                    "若与历史图片或用户附件混淆，以本条消息内的图片为准。" + omissionNote,
                 images = images,
                 origin = AgentUserTurnOrigin.OBSERVATION,
             ).also(messages::add)
@@ -1154,6 +1185,9 @@ internal class AgentLoop(
 
 /** 连续多少次完全相同的调用才提醒（3 次：1 次可能是巧合，2 次可能还在等状态）。 */
 private val MEMORY_READ_RESULT_TOOLS = setOf("memory_get", "character_memory_get")
+/** 单请求观察图片张数上限（与跨进程图片传输上限一致）。 */
+private const val MAX_REQUEST_IMAGES = 8
+
 private const val REPEAT_NUDGE_THRESHOLD = 3
 
 private const val REPEAT_TOOL_NUDGE =
