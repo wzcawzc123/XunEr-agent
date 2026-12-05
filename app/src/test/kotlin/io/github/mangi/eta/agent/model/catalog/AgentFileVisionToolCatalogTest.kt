@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.model.catalog
 
 import org.json.JSONArray
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,6 +13,21 @@ class AgentFileVisionToolCatalogTest {
         assertTrue("read_image" in names(terminalTools = true, sensitiveReads = false))
         assertTrue(readImageDescription().contains("同一轮最多调用 3 张"))
         assertTrue(readImageDescription().contains("多张图片后再继续"))
+    }
+
+    @Test
+    fun readImageExposesOptionalShowToUserToggle() {
+        val tools = AgentToolCatalog.build(terminalTools = true, browserTools = false)
+        val readImage = (0 until tools.length())
+            .map(tools::getJSONObject)
+            .first { it.getJSONObject("function").getString("name") == "read_image" }
+            .getJSONObject("function")
+        val params = readImage.getJSONObject("parameters")
+        val properties = params.getJSONObject("properties")
+        assertTrue(properties.has("show_to_user"))
+        assertEquals("boolean", properties.getJSONObject("show_to_user").getString("type"))
+        // 展示开关必须是可选参数（默认不展示），老调用不带该参数也能工作。
+        assertFalse(params.getJSONArray("required").toString().contains("show_to_user"))
     }
 
     private fun readImageDescription(): String {

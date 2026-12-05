@@ -9,18 +9,32 @@ internal object AgentFileVisionToolCatalog {
         tools.put(
             AgentToolSchema.function(
                 name = "read_image",
-                description = "读取用户指定路径或系统相册 URI 中的一张图片，并作为视觉输入提供给模型，同时会在对话中显示给用户，用户可点击查看大图并保存到相册。同一轮最多调用 3 张；并行调用时各自独立返回，模型可一次观察多张图片后再继续。",
+                description = "读取用户指定路径或系统相册 URI 中的一张图片，并作为视觉输入提供给模型。" +
+                    "同一轮最多调用 3 张；并行调用时各自独立返回，模型可一次观察多张图片后再继续。" +
+                    "仅当图片本身是需要展示给用户的结果（或用户明确要求看图）时置 show_to_user=true，" +
+                    "会在对话中生成可点开大图、保存的展示卡片；调试、比对、中间检查等默认不展示。",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put(
                         "properties",
-                        JSONObject().put(
-                            "path",
-                            JSONObject()
-                                .put("type", "string")
-                                .put("maxLength", 1_024)
-                                .put("description", "任意绝对图片路径、file URI 或系统相册 content URI；本机路径由 Root 读取"),
-                        ),
+                        JSONObject()
+                            .put(
+                                "path",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put("maxLength", 1_024)
+                                    .put("description", "任意绝对图片路径、file URI 或系统相册 content URI；本机路径由 Root 读取"),
+                            )
+                            .put(
+                                "show_to_user",
+                                JSONObject()
+                                    .put("type", "boolean")
+                                    .put(
+                                        "description",
+                                        "是否在对话中向用户展示这张图（默认 false 不展示；" +
+                                            "仅最终结果图或用户要看的图才置 true）",
+                                    ),
+                            ),
                     )
                     .put("required", JSONArray(listOf("path"))),
             ),

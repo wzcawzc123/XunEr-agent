@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.media.ImageDisplayPayload
 import io.github.mangi.eta.agent.media.ImageDisplayStore
 import io.github.mangi.eta.agent.media.ModelImageBudget
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.core.AndroidAgentLogger
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -24,6 +25,9 @@ internal class AgentImageTools(
 ) {
     fun readImage(args: JSONObject): AgentModelClient.ToolResult {
         val source = args.getString("path").removePrefix("file://")
+        // 是否在对话中展示给用户：调试/中间工作图不生成展示卡片（默认 false），
+        // 只有最终结果图或用户要看的图才置 true（5.10.1 按用户需求收敛发图频率）。
+        val showToUser = args.optBoolean("show_to_user", false)
         val sourceKind = when {
             source.startsWith("content://") -> ImageSourceKind.ContentUri
             source.startsWith("/") && !source.contains('\u0000') -> ImageSourceKind.File
@@ -40,7 +44,7 @@ internal class AgentImageTools(
                     source = "tool_read_image",
                     budget = budget,
                 ) ?: return sensitive(error("IMAGE_UNSUPPORTED", "文件不是可识别的图片"))
-                return successResult(source, image)
+                return successResult(source, image, showToUser)
             }
         }
 
@@ -65,14 +69,14 @@ internal class AgentImageTools(
                     timeoutMillis = READ_TIMEOUT_MS,
                     maxOutputBytes = 8 * 1024,
                 )
-                if (!copyResult.ok) return sensitive(copyFailure(copyResult))
+                if (!copyResult.ok) return sensitive(copyFailure(copyResult, cacheDir))
             }
             val image = AgentImageCodec.fromToolFile(
                 file = temporaryFile,
                 source = "tool_read_image",
                 budget = budget,
             ) ?: return sensitive(error("IMAGE_UNSUPPORTED", "文件不是可识别的图片"))
-            successResult(source, image)
+            successResult(source, image, showToUser)
         } catch (_: BoundedFileCopy.InsufficientStorageException) {
             sensitive(error("IMAGE_INSUFFICIENT_STORAGE", "设备可用存储空间不足，无法暂存图片"))
         } finally {
@@ -83,15 +87,19 @@ internal class AgentImageTools(
     private fun successResult(
         source: String,
         image: AgentModelClient.ModelImage,
+        showToUser: Boolean,
     ): AgentModelClient.ToolResult = sensitive(
         content = JSONObject()
             .put("ok", true)
             .put("tool", "read_image")
             .put("path", source)
             .put("image_attached", true)
+            .put("show_to_user", showToUser)
             .toString(),
         images = listOf(image),
-        command = imageDisplayPayload(image),
+        // 展示负载只在用户可见时生成：command 驱动聊天里的图片卡片，
+        // 工作图（show_to_user=false）不发卡片，避免每张中间图都刷屏（5.10.1）。
+        command = if (showToUser) imageDisplayPayload(image) else null,
     )
 
     /**
@@ -160,8 +168,11 @@ internal class AgentImageTools(
         ImageSourceKind.File -> buildString {
             append("[ -f ").append(shellQuote(source)).append(" ] || exit 21; ")
             if (maxCopyBytes != null) {
-                append("[ \"$(stat -c %s ").append(shellQuote(source)).append(")\" -le ")
-                    .append(maxCopyBytes).append(" ] || exit 22; ")
+                // stat 查询失败必须与「文件超限」区分：以前 `[ "$(stat ...)" -le N ]` 在
+                // stat 输出为空时同样落到 exit 22，把查询失败误报成「存储空间不足」（5.10.1）。
+                append("sz=$(stat -c %s ").append(shellQuote(source)).append(" 2>/dev/null); ")
+                append("[ -n \"\$sz\" ] || exit 23; ")
+                append("[ \"\$sz\" -le ").append(maxCopyBytes).append(" ] || exit 22; ")
             }
             append("cp ").append(shellQuote(source)).append(' ')
                 .append(shellQuote(destination.absolutePath)).append(" || exit 23")
@@ -169,7 +180,8 @@ internal class AgentImageTools(
         ImageSourceKind.ContentUri -> if (maxCopyBytes != null) {
             "content read --uri ${shellQuote(source)} 2>/dev/null | " +
                 "head -c ${maxCopyBytes + 1L} > ${shellQuote(destination.absolutePath)} && " +
-                "([ \"$(stat -c %s ${shellQuote(destination.absolutePath)})\" -le $maxCopyBytes ] || exit 22)"
+                "sz=$(stat -c %s ${shellQuote(destination.absolutePath)} 2>/dev/null); " +
+                "([ -n \"\$sz\" ] && [ \"\$sz\" -le $maxCopyBytes ]) || exit 22)"
         } else {
             "content read --uri ${shellQuote(source)} 2>/dev/null > ${shellQuote(destination.absolutePath)} || exit 23"
         }
@@ -180,9 +192,17 @@ internal class AgentImageTools(
             ?.takeIf { it.isDirectory || it.mkdirs() }
             ?: context.cacheDir
 
-    private fun copyFailure(result: BoundedRootCommandExecutor.Result): String = when (result.exitCode) {
+    private fun copyFailure(result: BoundedRootCommandExecutor.Result, cacheDir: File): String = when (result.exitCode) {
         21 -> error("IMAGE_SOURCE_UNAVAILABLE", "图片源文件不存在或当前不可读")
-        22 -> error("IMAGE_INSUFFICIENT_STORAGE", "设备可用存储空间不足，无法暂存图片")
+        22 -> {
+            // 不再说「存储空间不足」——本分支真实语义是「暂存预检未通过」，
+            // 可能是文件超出暂存额度，也可能是额度读数异常；落数值日志供秒定位（5.10.1）。
+            val allowance = BoundedFileCopy.availableWriteAllowance(cacheDir)
+            AndroidAgentLogger.warn(
+                "read_image stage pre-check rejected: allowance=${allowance ?: -1} dir=${cacheDir.absolutePath} exit=${result.exitCode}",
+            )
+            error("IMAGE_STAGE_REJECTED", "图片暂存预检未通过（超出暂存额度或额度读数异常），已记录数值；可先把图片移到 Eta 可写目录再读")
+        }
         23 -> error("IMAGE_STAGE_FAILED", "Root 无法将图片复制到 Eta 临时缓存")
         else -> error("IMAGE_UNAVAILABLE", "图片读取失败")
     }
