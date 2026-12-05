@@ -48,6 +48,9 @@ import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.File
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.style.TextAlign
 
 /**
  * 工具读取并要呈现给用户的图片卡片（`read_image` 等）。
@@ -275,7 +278,10 @@ private fun ImageDisplayTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bitmap = rememberChatImageBitmap(source = path, maxDimensionPx = 1600) ?: return
+    // 两个 remember 无条件调用，保证 Composable 的 slot 表稳定；
+    // isFile 只是一次 stat，代价可忽略，比"解码失败后再猜原因"更简单可靠。
+    val missing = remember(path) { !File(path).isFile }
+    val bitmap = rememberChatImageBitmap(source = path, maxDimensionPx = 1600)
     // 与搜图卡 PixivArtwork 完全同款：同一形状常量、同一取景规则、同样**不加额外描边**。
     // 尺寸交给 deck 的 tile modifier（已按真实宽高比 + maxArtworkHeight 算好）。
     Box(
@@ -285,21 +291,60 @@ private fun ImageDisplayTile(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        // 方案 B：底层同图铺满 + 模糊压暗，填掉「比例钳制后 Fit 留白」的空白区域。
-        // 不做 active 判断——堆叠页上层用 Crop 铺满会盖住底层，多余绘制无副作用；
-        // 反之若按 active 判断，滚动/落点期间 active 与当前页可能不同步，会出现漏画空框。
-        Image(
-            bitmap,
-            null,
-            Modifier.fillMaxSize().blur(24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
-            contentScale = ContentScale.Crop,
+        when {
+            bitmap != null -> {
+                // 方案 B：底层同图铺满 + 模糊压暗，填掉「比例钳制后 Fit 留白」的空白区域。
+                // 不做 active 判断——堆叠页上层用 Crop 铺满会盖住底层，多余绘制无副作用；
+                // 反之若按 active 判断，滚动/落点期间 active 与当前页可能不同步，会出现漏画空框。
+                Image(
+                    bitmap,
+                    null,
+                    Modifier.fillMaxSize().blur(24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+                    contentScale = ContentScale.Crop,
+                )
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "工具返回的图片",
+                    contentScale = if (active) ContentScale.Fit else ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            // 缓存文件已被 30 天 / 200 MB 滚动清理删掉：以前这里直接空白，
+            // 看起来像渲染坏了。现在给一句明确说明，用户知道是过期而不是出错。
+            missing -> ExpiredImagePlaceholder()
+            // 还在异步解码：保留底色占位，避免闪一下"已过期"。
+            else -> Unit
+        }
+    }
+}
+
+/** 图片文件已被缓存清理时的占位：图标 + 「图片已过期」+ 一句怎么恢复。 */
+@Composable
+private fun ExpiredImagePlaceholder() {
+    Column(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Image as ImageVector,
+            contentDescription = null,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
+            modifier = Modifier.size(28.dp),
         )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
-        Image(
-            bitmap = bitmap,
-            contentDescription = "工具返回的图片",
-            contentScale = if (active) ContentScale.Fit else ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.chat_image_expired),
+            fontSize = 13.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.8f),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.chat_image_expired_hint),
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f),
         )
     }
 }
