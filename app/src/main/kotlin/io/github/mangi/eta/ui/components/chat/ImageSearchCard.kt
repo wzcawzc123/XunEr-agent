@@ -90,7 +90,7 @@ private const val PREVIEW_STAGE_PARALLEL = 4
 // 与图片卡共用同一组尺寸常量（ChatImageDeck.kt），避免两套牌堆再次分叉。
 private const val PixivDeckTileFraction = ChatDeckTileFraction
 private val PixivArtworkMaxHeight = ChatDeckArtworkMaxHeight
-private val PixivCardMaxWidth = 300.dp
+private val PixivCardMaxWidth = ChatCardMaxWidth
 
 internal fun imageGalleryResults(searches: List<ToolActivityMessageUi>): List<ImageSearchResult> =
     searches.filter { it.status == ToolActivityStatusUi.Success }.mapNotNull { ImageSearchResult.decode(it.command) }

@@ -85,6 +85,12 @@ internal const val ChatDeckTileFraction = 0.86f
 internal val ChatDeckArtworkMaxHeight = 294.dp
 
 /**
+ * 图片卡片容器的最大宽度。看图卡与搜图卡共用同一个值——
+ * 两张卡片会在同一条消息流里上下相邻排列，宽度哪怕差 20dp 也能一眼看出来是两套语言。
+ */
+internal val ChatCardMaxWidth = 300.dp
+
+/**
  * 参与卡片尺寸计算的宽高比范围。
  *
  * 超宽全景（Commons 常见 6:1～19:1）若按真实比例算高度，卡片会被压成几十 dp 的薄片，
