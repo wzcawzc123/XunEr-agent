@@ -72,7 +72,28 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal const val ChatDeckArtworkRatio = 0.742f
 
 /** Front card width as a fraction of the deck's available width. */
-internal const val ChatDeckTileFraction = 0.62f
+/**
+ * 卡片占可用宽度的比例。
+ *
+ * 与搜图卡（`PixivDeckTileFraction = 0.86f`）取同一值：两类牌堆共用 [ChatImageDeck]，
+ * 比例不一致会让「查看图片」明显比搜图卡窄一截、缩在中间（真机对比发现）。
+ * 剩 14% 留给后方卡片的露边。
+ */
+internal const val ChatDeckTileFraction = 0.86f
+
+/** 图片高度上限，与搜图卡共用，避免同一组件出现两套尺寸语言。 */
+internal val ChatDeckArtworkMaxHeight = 294.dp
+
+/**
+ * 参与卡片尺寸计算的宽高比范围。
+ *
+ * 超宽全景（Commons 常见 6:1～19:1）若按真实比例算高度，卡片会被压成几十 dp 的薄片，
+ * 比后方卡片的露边偏移还矮，于是被相邻卡片压住、内容完全看不清（真机实证：Kazbeg 11.8:1、
+ * Edo 6.6:1 均复现）。这里把比例钳到合理区间，超出部分由内容按 Fit 留白呈现，
+ * 保证任何比例都能看清整幅画面。
+ */
+internal const val ChatDeckArtworkRatioMin = 0.5f
+internal const val ChatDeckArtworkRatioMax = 3.5f
 
 /** Extra room under the front card for the peeking rear cards. */
 private val ChatDeckRearCardSlack = 12.dp
@@ -103,11 +124,17 @@ internal fun ChatLocalImageDeck(
     tileFraction: Float = ChatDeckTileFraction,
     tileAlignment: Alignment.Horizontal = Alignment.CenterHorizontally,
     showPager: Boolean = true,
+    pagerPlacement: ChatDeckPagerPlacement = ChatDeckPagerPlacement.Overlay,
+    artworkRatios: List<Float>? = null,
+    maxArtworkHeight: Dp = ChatDeckArtworkMaxHeight,
+    loop: Boolean = true,
     onSelected: (Int) -> Unit = {},
     content: @Composable (page: Int, active: Boolean, modifier: Modifier) -> Unit,
 ) {
     var savedPage by rememberSaveable(groupId) { mutableIntStateOf(0) }
-    val state = remember(groupId, pageCount) { ChatDeckMotionState(savedPage.coerceIn(0, pageCount - 1), pageCount - 1) }
+    val state = remember(groupId, pageCount, loop) {
+        ChatDeckMotionState(savedPage.coerceIn(0, pageCount - 1), pageCount - 1, loop = loop)
+    }
     val selected by rememberUpdatedState(onSelected)
     LaunchedEffect(state) {
         snapshotFlow { state.settledPage }.collect { page ->
@@ -116,7 +143,8 @@ internal fun ChatLocalImageDeck(
         }
     }
     ChatImageDeck(pageCount, state, modifier, tileFraction = tileFraction, showPager = showPager,
-        tileAlignment = tileAlignment) { index, active, _, tile ->
+        pagerPlacement = pagerPlacement, tileAlignment = tileAlignment,
+        artworkRatios = artworkRatios, maxArtworkHeight = maxArtworkHeight) { index, active, _, tile ->
         content(index, active, tile)
     }
 }
@@ -164,8 +192,11 @@ internal fun ChatImageDeck(
         val pageSizes = artworkRatios?.let { ratios ->
             remember(ratios, preferredWidth, maxArtworkHeight) {
                 ratios.map { ratio ->
-                    val height = (preferredWidth / ratio).coerceAtMost(maxArtworkHeight)
-                    DpSize(height * ratio, height)
+                    // 极端比例先钳到可排版区间：否则 6:1 以上的全景图高度只有几十 dp，
+                    // 会被后方卡片的露边压住（见 ChatDeckArtworkRatioMax 注释）。
+                    val safeRatio = ratio.coerceIn(ChatDeckArtworkRatioMin, ChatDeckArtworkRatioMax)
+                    val height = (preferredWidth / safeRatio).coerceAtMost(maxArtworkHeight)
+                    DpSize(height * safeRatio, height)
                 }
             }
         }
