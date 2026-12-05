@@ -50,7 +50,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.key
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -893,32 +892,16 @@ internal fun AgentConversationMessages(
                         }
 
                         is AgentTimelineEntry.WorkProcess -> {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                // 结果图片卡片挂在工作过程之前：卡片在上、折叠条在下，
-                                // 读起来是「思考 → 读图 → 给出结果」的先后顺序（5.13.0）。
-                                entry.leadingCards.forEach { card ->
-                                    key(card.id) {
-                                        ChatMessageItem(
-                                            message = card,
-                                            assistantOverlay = assistantOverlay,
-                                            onSuggestionClick = {},
-                                            onRunTraceClick = {},
-                                            onOpenBrowser = onOpenBrowser,
-                                            showBrowserShortcut = false,
-                                        )
-                                    }
-                                }
-                                AgentWorkProcess(
-                                    id = entry.key,
-                                    active = entry.key == activeWorkProcessKey,
-                                    messages = entry.messages,
-                                    assistantOverlay = assistantOverlay,
-                                    onOpenBrowser = onOpenBrowser,
-                                    currentBrowserMessageId = currentBrowserMessageId,
-                                    retainedStreamingStates = streamingMarkdownStates,
-                                    modifier = itemModifier,
-                                )
-                            }
+                            AgentWorkProcess(
+                                id = entry.key,
+                                active = entry.key == activeWorkProcessKey,
+                                messages = entry.messages,
+                                assistantOverlay = assistantOverlay,
+                                onOpenBrowser = onOpenBrowser,
+                                currentBrowserMessageId = currentBrowserMessageId,
+                                retainedStreamingStates = streamingMarkdownStates,
+                                modifier = itemModifier,
+                            )
                         }
                     }
                 }
@@ -1050,52 +1033,21 @@ internal sealed interface AgentTimelineEntry {
     data class WorkProcess(
         override val key: String,
         val messages: List<AgentChatMessageUi>,
-        /**
-         * 紧邻在本工作过程之前的结果图片卡片（5.13.0）。
-         *
-         * 没有它们时渲染成普通的「工作过程」折叠条；有它们时折叠条拿到下方，
-         * 卡片在上——这样「思考 → 读图 → 给结果」读起来是自然的先后顺序，
-         * 而不是「工作 → 卡片 → 工作」三段碎条。
-         */
-        val leadingCards: List<AgentChatMessageUi> = emptyList(),
     ) : AgentTimelineEntry
 }
 
 /**
  * 投影层只替换真正变化的消息实例；工作过程分组若成员实例全部未变，就复用上一版条目，
  * 让已结束的分组在正文流式刷新时保持参数同一性并跳过重组。
- *
- * 5.13.0 图片分流（按 payload.visibility，不看工具名、不看命令行文本）：
- *  - `result`：外露成图片卡片；工作块里保留一条去掉 payload 的轻量副本，
- *    展开只见「调用 read_image」，与上游「工作过程折叠」形态一致；
- *  - `debug`：整条消息进工作块，**payload 保留**——展开时由工作过程渲染缩略图，能看到真图；
- *  - 同一轮（两条用户消息之间）外露的结果卡片最多 [maxResultImageCardsPerTurn] 张，
- *    超出的自动降级为折叠。信息不丢（展开仍可见），但消息流不会被连续验证帧刷屏；
- *  - 结果卡片**不打断**工作过程：它被挂到紧随其后的工作过程上（[AgentTimelineEntry.WorkProcess.leadingCards]），
- *    卡片在上、折叠条在下，不会把「思考 → 读图 → 给结果」切成一串碎块。
- *
- * 上限按「卡片」而非「图片张数」计：一次 read_images 读 6 张仍是一张可翻页牌堆，
- * 视觉上只占一格；按张数计会让正常的多图查看立刻触发折叠。
  */
 internal fun List<AgentChatMessageUi>.toTimelineEntries(
     previous: List<AgentTimelineEntry> = emptyList(),
-    maxResultImageCardsPerTurn: Int = MAX_RESULT_IMAGE_CARDS_PER_TURN,
 ): List<AgentTimelineEntry> = buildList {
     val previousWorkByMessageId = previous.asSequence()
         .filterIsInstance<AgentTimelineEntry.WorkProcess>()
         .flatMap { entry -> entry.messages.asSequence().map { it.id to entry } }
         .toMap()
     val workMessages = mutableListOf<AgentChatMessageUi>()
-    // 已外露、但还没被工作过程「接走」的结果卡片；遇正文消息或下一条用户消息时先行落地。
-    val pendingCards = mutableListOf<AgentChatMessageUi>()
-    // 本轮已外露的结果卡片数，遇用户消息归零（一轮 = 两条用户消息之间）。
-    var resultCardsInTurn = 0
-
-    fun emitPendingCards() {
-        if (pendingCards.isEmpty()) return
-        pendingCards.forEach { add(AgentTimelineEntry.Message(it)) }
-        pendingCards.clear()
-    }
 
     fun flushWorkProcess() {
         if (workMessages.isEmpty()) return
@@ -1104,67 +1056,32 @@ internal fun List<AgentChatMessageUi>.toTimelineEntries(
         val previousEntry = workMessages.firstNotNullOfOrNull { previousWorkByMessageId[it.id] }
             ?.takeIf { entry -> entry.messages.all { it.id in messageIds } }
         val key = previousEntry?.key ?: "work-${workMessages.first().id}"
-        val leading = pendingCards.toList()
-        pendingCards.clear()
-        // 复用条件必须包含 leadingCards：否则卡片增删后仍复用旧条目，卡片会停留在旧位置。
         val reusable = previousEntry?.takeIf { entry ->
-            entry.leadingCards == leading &&
-                entry.messages.size == workMessages.size &&
+            entry.messages.size == workMessages.size &&
                 entry.messages.indices.all { index -> entry.messages[index] === workMessages[index] }
         }
-        add(
-            reusable ?: AgentTimelineEntry.WorkProcess(
-                key = key,
-                messages = workMessages.toList(),
-                leadingCards = leading,
-            ),
-        )
+        add(reusable ?: AgentTimelineEntry.WorkProcess(key = key, messages = workMessages.toList()))
         workMessages.clear()
     }
 
     this@toTimelineEntries.forEach { message ->
-        if (message is UserMessageUi) {
-            resultCardsInTurn = 0
-            // 上一条用户消息之前的待挂卡片不能跨轮挂到下一轮的工作过程上。
+        if (message.isWorkProcessMessage()) {
+            workMessages += message
+        } else {
+            // 带展示负载的图片工具（show_to_user=true）：**拆两半**渲染——
+            // 工具调用本身作为一个轻量条目并入工作块（折叠，展开才见「调用 read_image」），
+            // 图片卡片单独外露。这样既保持上游「工作过程折叠」的形态，又能让用户直接看到图。
+            // 轻量副本清空 command（即 payload），避免工作块展开后又渲染一遍卡片；
+            // id 加后缀保证列表 key 不冲突。
+            if (message is ToolActivityMessageUi && message.isImageDisplayTool()) {
+                workMessages += message.copy(id = "${message.id}#tool", command = null)
+            }
             flushWorkProcess()
-            emitPendingCards()
-        }
-
-        // 带图片负载的工具消息先按 visibility 决定放哪，再走通用工作消息判定 —
-        // 否则 result 会被 isWorkProcessMessage 收进工作块，卡片永远不显示（5.11.0 同源 bug）。
-        val imageTool = message as? ToolActivityMessageUi
-        if (imageTool != null && imageTool.hasImageDisplayPayload()) {
-            val showAsCard = imageTool.isResultImageCard() &&
-                resultCardsInTurn < maxResultImageCardsPerTurn
-            if (showAsCard) {
-                resultCardsInTurn++
-                // 轻量副本清空 command（即 payload），避免工作块展开后又渲染一遍卡片；
-                // id 加后缀保证列表 key 不冲突。
-                workMessages += imageTool.copy(id = "${imageTool.id}#tool", command = null)
-                pendingCards += imageTool
-            } else {
-                // 调试图、以及超出每轮上限的结果图：完整进工作块（含 payload），展开可见真图。
-                workMessages += imageTool
-            }
-            return@forEach
-        }
-
-        when {
-            message.isWorkProcessMessage() -> workMessages += message
-            // 正文把工作过程收尾：此时卡片已经「拿到」了它后面该有的上下文，一并落地。
-            else -> {
-                flushWorkProcess()
-                emitPendingCards()
-                add(AgentTimelineEntry.Message(message))
-            }
+            add(AgentTimelineEntry.Message(message))
         }
     }
     flushWorkProcess()
-    emitPendingCards()
 }
-
-/** 一轮对话里默认外露的结果图片卡片上限；超出的折叠进工作过程（展开仍可见真图）。 */
-internal const val MAX_RESULT_IMAGE_CARDS_PER_TURN = 2
 
 private fun AgentTimelineEntry.contentType(): Any = when (this) {
     is AgentTimelineEntry.WorkProcess -> AgentTimelineEntry.WorkProcess::class
@@ -1174,10 +1091,8 @@ private fun AgentTimelineEntry.contentType(): Any = when (this) {
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||
         this is ToolSummaryMessageUi ||
-        // 图片负载消息在 toTimelineEntries 里已提前分流，不会走到这里；
-        // 剩下的卡片型工具（搜图）仍要外露，故按 isCardRenderingTool 排除。
         (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME &&
-            !isCardRenderingTool())
+            !isImageDisplayTool())
 
 /**
  * 一轮对话（两条用户消息之间）里最后一条 Agent 正文视为最终结果，其余为中间步骤。

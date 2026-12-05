@@ -485,9 +485,6 @@
   <plurals name="tool_group_calls">
     <item quantity="other">%d 次</item>
   </plurals>
-  <plurals name="work_image_row_title">
-    <item quantity="other">%1$s · %2$d 張</item>
-  </plurals>
   <plurals name="work_summary_thinking">
     <item quantity="other">思考 %d 次</item>
   </plurals>

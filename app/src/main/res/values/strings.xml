@@ -510,10 +510,6 @@
     <item quantity="one">%d call</item>
     <item quantity="other">%d calls</item>
   </plurals>
-  <plurals name="work_image_row_title">
-    <item quantity="one">%1$s · %2$d image</item>
-    <item quantity="other">%1$s · %2$d images</item>
-  </plurals>
   <plurals name="work_summary_thinking">
     <item quantity="one">Thought %d time</item>
     <item quantity="other">Thought %d times</item>

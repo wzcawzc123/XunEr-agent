@@ -2,7 +2,6 @@ package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
-import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,38 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentToolCallValidatorTest {
-    @Test
-    fun readImageVisibilityMustBeDeclaredAndEnumBound() {
-        // 5.13.0：visibility 是必填枚举，不是可选的布尔开关。
-        // 漏传 → 在统一入口拦下（而不是猜用户意图）；非法值 → 报错里直接给出合法集合。
-        val tools = AgentToolCatalog.build(terminalTools = true, browserTools = false)
-        val validator = AgentToolCallValidator(tools)
-
-        val missing = validator.validateDeclared(
-            namedCall("read_image", """{"path":"/sdcard/a.png"}"""),
-        )
-        assertNotNull("漏传 visibility 必须被拦下", missing)
-        assertTrue("错误要说明缺的是 visibility：$missing", missing.orEmpty().contains("visibility"))
-
-        val invalid = validator.validateDeclared(
-            namedCall("read_image", """{"path":"/sdcard/a.png","visibility":"preview"}"""),
-        )
-        assertNotNull("非法可见性取值必须被拦下", invalid)
-        assertTrue("错误要给出合法取值：$invalid", invalid.orEmpty().contains("result/debug"))
-
-        assertNull(
-            validator.validateDeclared(
-                namedCall("read_image", """{"path":"/sdcard/a.png","visibility":"debug"}"""),
-            ),
-        )
-    }
-
-    private fun namedCall(name: String, argumentsJson: String) = AgentModelClient.ToolCall(
-        id = "call-1",
-        name = name,
-        argumentsJson = argumentsJson,
-    )
-
     @Test
     fun xmlStyleStickyResidueIsRejectedWithTargetedGuidance() {
         // 2026-10-08 真机取证：模型把参数写成 XML 形态并粘包，action 值成了
