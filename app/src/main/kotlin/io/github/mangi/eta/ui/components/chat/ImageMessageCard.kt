@@ -47,7 +47,6 @@ import io.github.mangi.eta.ui.components.ChatImagePreviewer
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -109,7 +108,7 @@ internal fun ImageMessageCard(
     ) {
         Column(
             Modifier
-                .widthIn(max = 320.dp)
+                .widthIn(max = ChatCardMaxWidth)
                 .clip(RoundedCornerShape(20.dp))
                 .background(MiuixTheme.colorScheme.surfaceContainer, RoundedCornerShape(20.dp)),
         ) {
@@ -277,30 +276,30 @@ private fun ImageDisplayTile(
     modifier: Modifier = Modifier,
 ) {
     val bitmap = rememberChatImageBitmap(source = path, maxDimensionPx = 1600) ?: return
-    val shape = RoundedCornerShape(14.dp)
-    // 尺寸完全交给 deck 的 tile modifier（已按真实宽高比 + maxArtworkHeight 算好），
-    // 这里只负责把位图画满：激活页 Fit 完整呈现、堆叠的后续页 Crop 填满露边——
-    // 与搜图卡 PixivArtwork 的取景规则一致。此前这里再套一层 aspectRatio(钳到 0.54~1.85)
-    // + heightIn(320dp)，与 deck 的尺寸约束互相打架，是两套牌堆观感不一致的根源之一。
-    Box(modifier = modifier.clip(shape), contentAlignment = Alignment.Center) {
+    // 与搜图卡 PixivArtwork 完全同款：同一形状常量、同一取景规则、同样**不加额外描边**。
+    // 尺寸交给 deck 的 tile modifier（已按真实宽高比 + maxArtworkHeight 算好）。
+    Box(
+        modifier = modifier
+            .clip(ChatArtworkShape)
+            .background(MiuixTheme.colorScheme.surfaceContainerHighest)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
         // 方案 B：底层同图铺满 + 模糊压暗，填掉「比例钳制后 Fit 留白」的空白区域。
         // 不做 active 判断——堆叠页上层用 Crop 铺满会盖住底层，多余绘制无副作用；
         // 反之若按 active 判断，滚动/落点期间 active 与当前页可能不同步，会出现漏画空框。
-        Image(bitmap, null, Modifier.fillMaxSize().blur(24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded), contentScale = ContentScale.Crop)
+        Image(
+            bitmap,
+            null,
+            Modifier.fillMaxSize().blur(24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+            contentScale = ContentScale.Crop,
+        )
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
         Image(
             bitmap = bitmap,
             contentDescription = "工具返回的图片",
             contentScale = if (active) ContentScale.Fit else ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(shape)
-                .squircleBorder(
-                    width = 0.5.dp,
-                    color = MiuixTheme.colorScheme.outline.copy(alpha = 0.55f),
-                    cornerRadius = 14.dp,
-                )
-                .clickable(onClick = onClick),
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }
