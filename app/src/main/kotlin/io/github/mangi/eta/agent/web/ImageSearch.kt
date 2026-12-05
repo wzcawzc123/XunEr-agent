@@ -70,7 +70,11 @@ internal object ImageSearch {
      */
     private data class PixivPagingState(
         var nextPage: Int = 1,
-        val seenIds: MutableSet<String> = mutableSetOf(),
+        /**
+         * 已返回过的作品 id。用并发集合：翻页循环在 synchronized 块**外**累加，
+         * 并发搜索同一关键词时普通 LinkedHashSet 会丢更新或抛 ConcurrentModificationException。
+         */
+        val seenIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet(),
         var touchedAt: Long = 0L,
     )
 
@@ -78,6 +82,9 @@ internal object ImageSearch {
 
     /** 翻页状态闲置多久后自动作废：久不搜索时重新从头给，避免永远只剩「没有更多」。 */
     private const val PAGING_TTL_MS = 30L * 60 * 1000
+
+    /** 翻页状态条目上限：超过时按 TTL 清一次，避免随关键词数无限增长。 */
+    private const val MAX_PAGING_ENTRIES = 16
 
     const val MAX_QUERY_LENGTH = 180
     const val USER_AGENT = "Eta/4.0 (https://github.com/Mangi-11/Eta)"
@@ -165,6 +172,11 @@ internal object ImageSearch {
             val pagingKey = "pixiv|${preferred.orEmpty()}|${query.take(PixivSearch.MAX_QUERY_LENGTH)}"
             val paging = synchronized(pixivPagingStates) {
                 val now = System.currentTimeMillis()
+                // 顺手清理过期条目：pixivPagingStates 只增不减会随关键词数无限增长。
+                if (pixivPagingStates.size > MAX_PAGING_ENTRIES) {
+                    val cutoff = now - PAGING_TTL_MS
+                    pixivPagingStates.entries.removeIf { it.value.touchedAt < cutoff }
+                }
                 val existing = pixivPagingStates[pagingKey]
                 if (fresh || existing == null || now - existing.touchedAt > PAGING_TTL_MS) {
                     // touchedAt 必须在这里就写 now：若留默认 0，下一次判断 now-0 恒大于 TTL，

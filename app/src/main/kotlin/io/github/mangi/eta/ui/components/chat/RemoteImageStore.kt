@@ -23,6 +23,12 @@ internal object RemoteImageStore {
 
     private const val DIR_NAME = "remote-images"
 
+    /** 清理节流窗口：一次大图打开会连落 24 张，没必要每张都扫一遍目录。 */
+    private const val CLEANUP_INTERVAL_MS = 5L * 60 * 1000
+
+    @Volatile
+    private var lastCleanupAt = 0L
+
     /** URL → 缓存文件名：hashCode 十六进制 + `.img`（内容判定按字节嗅探，不依赖扩展名）。 */
     internal fun fileNameFor(rawUrl: String): String =
         "${Integer.toHexString(rawUrl.hashCode())}.img"
@@ -85,8 +91,15 @@ internal object RemoteImageStore {
             val bytes = ChatRemoteImageLoader.fetchBytesForStore(rawUrl, MAX_BYTES)
                 ?: return@withContext null
             val written = writeIfAbsent(dir, rawUrl, bytes)
-            // 落盘后顺手清理（只 stat，成本低）：否则该目录只增不减。
-            if (written != null) runCatching { cleanup(context) }
+            // 落盘后顺手清理，但**节流**：一次打开大图会连落 24 张，若每张都扫一遍目录
+            // （listFiles + 逐文件 stat）等于白跑 24 次。5 分钟内只做一次足够。
+            if (written != null) {
+                val now = System.currentTimeMillis()
+                if (now - lastCleanupAt > CLEANUP_INTERVAL_MS) {
+                    lastCleanupAt = now
+                    runCatching { cleanup(context) }
+                }
+            }
             written
         }
     }
