@@ -207,6 +207,8 @@ internal class AgentRuntimeRunExecutor(
             val executor = AgentLocalTools(
                 context = appContext,
                 logger = AndroidAgentLogger,
+                // 供 read_image 的意图兜底使用（用户说「给我看」时即使模型漏传也发图）
+                requestText = request.prompt,
                 browserRunId = request.runId,
                 browserSession = BrowserSessionRegistry.get(browserKey),
                 guiControl = guiRun,
