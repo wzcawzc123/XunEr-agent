@@ -15,11 +15,13 @@ internal object AgentWebToolCatalog {
                     "要更多同类结果时不要换关键词：用同一个 query 再调用一次会自动翻到下一页并跳过已返回过的作品；换关键词等于换一个去重桶，会重复返回同样的图。",
             parameters = JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("query", text("所需图片的关键词，保留明确指定的 site: 域名。", ImageSearch.MAX_QUERY_LENGTH))
-                .put("source", JSONObject().put("type", "string").put("enum", JSONArray(listOf("auto", "pixiv", "web")))
-                    .put("description", "默认 auto，动漫和游戏角色也用 auto；用户指定 Pixiv 时用 pixiv；用户指定其他来源或排除 Pixiv 时用 web。"))
+                .put("source", JSONObject().put("type", "string").put("enum", JSONArray(listOf("auto", "pixiv", "booru", "web")))
+                    .put("description", "默认 auto：先查最合适的源，结果少于 3 条时自动用 Safebooru 补量。" +
+                        "用户点名 Pixiv 用 pixiv；想多找同人图用 booru（英文标签覆盖更全）；只要写真/纪实/百科素材或排除 Pixiv 时用 web。"))
                 .put("subject_type", JSONObject().put("type", "string").put("enum", JSONArray(listOf("acg_character", "general")))
                     .put("description", "目标是动漫、漫画或游戏里的虚构角色时填 acg_character，包括仅按角色名搜图。目标含义不确定或属于现实事物时填 general。"))
                 .put("pixiv_query", text("可选，适合 Pixiv 的常用角色标签，如フータオ、初音ミク。", PixivSearch.MAX_QUERY_LENGTH))
+                .put("booru_query", text("可选，Safebooru 用的英文标签，形如 raiden_shogun、kafka_(honkai:_star_rail)；只认英文下划线写法，不认日文。", PixivSearch.MAX_QUERY_LENGTH))
                 .put("commons_query", text("可选，通用图源查找用最准确的名称，必要时使用英文通用名。", ImageSearch.MAX_QUERY_LENGTH))
                 .put("max_results", integer("希望返回的图片数，默认 24（上限 24）。", 1, 24))
                 .put("fresh", boolean("用户明确要求重新搜索/从头看时传 true，清空该关键词的翻页记录。")))

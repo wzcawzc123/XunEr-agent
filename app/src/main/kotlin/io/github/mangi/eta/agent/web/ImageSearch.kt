@@ -22,6 +22,8 @@ internal data class ImageSearchResult(
     val popular: Boolean = false,
     val works: List<ImageSearchWork> = emptyList(),
     val links: List<ImageSearchLink> = emptyList(),
+    /** Safebooru 兜底状态：not_requested / ok / empty / failed。 */
+    val booruStatus: String? = null,
     val notice: String? = null,
     val otherSourcesUrl: String? = null,
 ) {
@@ -92,6 +94,9 @@ internal object ImageSearch {
 
     private val commonsPagingStates = java.util.concurrent.ConcurrentHashMap<String, CommonsPagingState>()
 
+    /** Safebooru 的翻页状态，语义与 Commons 相同（fresh 清零 / TTL 失效 / 已发 id 去重）。 */
+    private val booruPagingStates = java.util.concurrent.ConcurrentHashMap<String, CommonsPagingState>()
+
     /** 翻页状态闲置多久后自动作废：久不搜索时重新从头给，避免永远只剩「没有更多」。 */
     private const val PAGING_TTL_MS = 30L * 60 * 1000
 
@@ -119,6 +124,12 @@ internal object ImageSearch {
 
     /** 翻页状态条目上限：超过时按 TTL 清一次，避免随关键词数无限增长。 */
     private const val MAX_PAGING_ENTRIES = 16
+
+    /**
+     * 已有结果少于这个数就唤起 Safebooru 补量。
+     * 取 3 而不是 0：Pixiv 常只回 1~2 条（标签太窄），只在全空时换源会漏掉大量「少量结果」的情况。
+     */
+    private const val BOORU_TOPUP_THRESHOLD = 3
 
     const val MAX_QUERY_LENGTH = 180
     const val USER_AGENT = "Eta/4.0 (https://github.com/Mangi-11/Eta)"
@@ -157,6 +168,7 @@ internal object ImageSearch {
         commonsSearch = { query, limit, offset -> searchCommons(transport, query, limit, offset) },
         webSearch = webSearch,
         requestText = requestText,
+        booruSearch = { tag, limit, page -> SafebooruSearch.search(transport, tag, limit, page) },
     )
 
     internal fun execute(
@@ -166,6 +178,8 @@ internal object ImageSearch {
         commonsSearch: (String, Int, Int) -> List<ImageSearchWork>,
         webSearch: ((JSONObject) -> String)?,
         requestText: String? = null,
+        /** Safebooru 数据源（标签, 数量, 页码）。默认 null = 该源不可用，兜底逻辑自动跳过。 */
+        booruSearch: ((String, Int, Int) -> List<ImageSearchWork>)? = null,
     ): AgentModelClient.ToolResult {
         val raw = args.optString("query").trim()
         val source = args.optString("source", "auto")
@@ -185,12 +199,17 @@ internal object ImageSearch {
         val explicitlyRequested = namedPixiv && !excluded
         val secondarySourceAllowed = pixivPreferred.containsMatchIn(request)
         val onlyPixiv = explicitlyRequested && !secondarySourceAllowed
-        val categoryMatch = source != "web" && otherSite == null && !factualImage.containsMatchIn(request) &&
+        // source=booru 是「只查 Safebooru」，不参与 Pixiv 的类别判断。
+        val onlyBooru = source == SafebooruSearch.TOOL_SOURCE
+        val categoryMatch = source != "web" && !onlyBooru && otherSite == null &&
+            !factualImage.containsMatchIn(request) &&
             (PixivSearch.mentionsKnownCharacter(request) || pixivCategory.containsMatchIn(request) ||
                 args.optString("subject_type") == "acg_character")
-        val preferPixiv = !excluded && (explicitlyRequested || categoryMatch)
+        val preferPixiv = !onlyBooru && !excluded && (explicitlyRequested || categoryMatch)
         val initial = ImageSearchResult(query.take(MAX_QUERY_LENGTH))
-        if (!validQuery(query, MAX_QUERY_LENGTH) || limit !in 1..24 || source !in setOf("auto", "pixiv", "web")) {
+        if (!validQuery(query, MAX_QUERY_LENGTH) || limit !in 1..24 ||
+            source !in setOf("auto", "pixiv", "booru", "web")
+        ) {
             return response(initial.copy(notice = "invalid"), ok = false)
         }
         val otherSourcesUrl = "https://duckduckgo.com/".toHttpUrl().newBuilder()
@@ -292,7 +311,7 @@ internal object ImageSearch {
                 existing
             }
         }
-        val rawWeb = if (otherSite != null) emptyList() else try {
+        val rawWeb = if (otherSite != null || onlyBooru) emptyList() else try {
             commonsSearch(commonsQuery, remaining, commonsState.nextOffset)
         } catch (failure: WebRequestException) {
             if (failure.code == "WEB_CANCELLED") throw failure
@@ -306,8 +325,65 @@ internal object ImageSearch {
         commonsState.seenIds += rawWeb.map { it.id }
         // 与请求里的 gsrlimit（remaining * 2）对齐，下一页不会与本次重叠。
         if (rawWeb.isNotEmpty()) commonsState.nextOffset += remaining * 2
-        val works = (pixivWorks + webWorks).distinctBy(ImageSearchWork::artworkUrl).take(limit)
-        if (works.isNotEmpty()) return respond(initial.copy(works = works), ok = true)
+        var works = (pixivWorks + webWorks).distinctBy(ImageSearchWork::artworkUrl).take(limit)
+
+        // ── Safebooru 兜底 ────────────────────────────────────────────────
+        // 只在 auto/明确指定 booru 时启用；Pixiv/Commons 明确指定时不掺入。
+        // 触发条件不是「全空」而是「少于阈值」：Pixiv 常见只回 1~3 条（标签太窄），
+        // 这时补量比固守一个源有用，而空结果更是必然要换源。
+        var booruStatus: String? = null
+        val wantBooru = booruSearch != null && source != "web" &&
+            (source == "auto" || source == SafebooruSearch.TOOL_SOURCE) && otherSite == null
+        if (wantBooru && works.size < BOORU_TOPUP_THRESHOLD) {
+            val booruQuery = args.optString("booru_query").trim()
+                .takeIf { validQuery(it, MAX_QUERY_LENGTH) }
+            // 候选标签：显式给的优先，否则从 query 推导（去括号的裸词作为第二候选）。
+            val tags = (if (booruQuery != null) listOf(booruQuery) else emptyList()) +
+                SafebooruSearch.candidateTags(booruQuery ?: query)
+            val booruKey = "booru|" + pagingKeyOf(booruQuery, query)
+            val booruState = synchronized(commonsPagingStates) {
+                val now = System.currentTimeMillis()
+                val existing = booruPagingStates[booruKey]
+                if (fresh || existing == null || now - existing.touchedAt > PAGING_TTL_MS) {
+                    CommonsPagingState(touchedAt = now).also { booruPagingStates[booruKey] = it }
+                } else {
+                    existing.touchedAt = now
+                    existing
+                }
+            }
+            val remaining = (limit - works.size).coerceAtLeast(1)
+            var rawBooru = emptyList<ImageSearchWork>()
+            var booruFailed = false
+            for (tag in tags.distinct()) {
+                rawBooru = try {
+                    booruSearch?.invoke(tag, remaining, booruState.nextOffset).orEmpty()
+                } catch (failure: WebRequestException) {
+                    if (failure.code == "WEB_CANCELLED") throw failure
+                    booruFailed = true
+                    emptyList()
+                } catch (_: JSONException) {
+                    booruFailed = true
+                    emptyList()
+                }
+                // 第一候选就有结果就不再试下一个，避免无谓请求。
+                if (rawBooru.isNotEmpty()) break
+            }
+            val extra = rawBooru.filterNot { it.id in booruState.seenIds }
+            booruState.seenIds += rawBooru.map { it.id }
+            if (rawBooru.isNotEmpty()) booruState.nextOffset += remaining
+            booruStatus = when {
+                booruFailed && extra.isEmpty() -> "failed"
+                extra.isEmpty() -> "empty"
+                else -> "ok"
+            }
+            if (extra.isNotEmpty()) {
+                // 合并而不是替换：Pixiv 的特色优先，booru 补量，按 url 去重。
+                works = (works + extra).distinctBy(ImageSearchWork::artworkUrl).take(limit)
+            }
+        }
+        if (works.isNotEmpty()) {
+            return respond(initial.copy(works = works, booruStatus = booruStatus), ok = true)
+        }
 
         val linkArgs = JSONObject().put("query", "$query -site:pixiv.net").put("max_results", minOf(limit, 5))
         val search = webSearch?.invoke(linkArgs)?.let(::JSONObject)
