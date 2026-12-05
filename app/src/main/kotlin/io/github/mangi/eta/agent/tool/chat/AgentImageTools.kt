@@ -187,7 +187,7 @@ internal class AgentImageTools(
                     return ReadOutcome.Failure(source, "IMAGE_INSUFFICIENT_STORAGE", "设备可用存储空间不足，无法暂存图片")
                 }
                 val copyResult = root.execute(
-                    imageCopyCommand(source, sourceKind, temporaryFile, copyAllowance),
+                    imageCopyCommand(source, sourceKind, temporaryFile, shellComparableAllowance(copyAllowance)),
                     timeoutMillis = READ_TIMEOUT_MS,
                     maxOutputBytes = 8 * 1024,
                 )
@@ -344,3 +344,16 @@ internal class AgentImageTools(
         const val MAX_BATCH_IMAGES = 6
     }
 }
+
+/**
+ * 把暂存额度钳到 shell 可安全比较的范围。
+ *
+ * `/system/bin/sh`（mksh）内建 `[` 的整数比较按 32 位截断：空闲 84 GB 时
+ * `84862992384` 被算成 `-1036353536`，`[ "$sz" -le 84862992384 ]` 恒假，
+ * 于是 `|| exit 22` 把「额度充足」误报成「暂存预检未通过」（真机实证，5.11.0）。
+ *
+ * 暂存上限本就远小于 2 GB（单图预算 2 MB / 渠道上限 3.67 MB），钳到 int32 上限
+ * 不改变任何实际保护强度；只在额度异常巨大时消除溢出假阴性。
+ */
+internal fun shellComparableAllowance(allowance: Long?): Long? =
+    allowance?.coerceAtMost(Int.MAX_VALUE.toLong())
