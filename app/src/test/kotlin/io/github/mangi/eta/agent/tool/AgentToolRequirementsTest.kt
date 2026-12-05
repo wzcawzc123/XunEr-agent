@@ -55,6 +55,7 @@ class AgentToolRequirementsTest {
         assertFalse(projected.properties("press_key").getJSONObject("button").getJSONArray("enum").toString().contains("PASTE"))
         assertFalse(projected.toString().contains("/data/local/tmp/eta"))
         assertFalse(projected.properties("read_image").getJSONObject("path").toString().contains("Root"))
+        assertFalse(projected.properties("read_images").getJSONObject("paths").toString().contains("Root"))
     }
 
     @Test

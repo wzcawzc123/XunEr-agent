@@ -229,6 +229,7 @@ class AgentToolCatalogTest {
         val BROWSER_TOOLS = setOf("browser_use", "web_search", "fetch_url", "image_search")
         val TERMINAL_TOOLS = setOf(
             "read_image",
+            "read_images",
             "terminal",
             "terminal_job",
             "terminal_daemon",

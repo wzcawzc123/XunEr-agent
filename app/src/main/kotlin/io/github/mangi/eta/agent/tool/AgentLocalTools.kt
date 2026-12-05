@@ -382,6 +382,7 @@ internal class AgentLocalTools(
                     structuredDeviceTools.execute(toolCall.name, args)
                         ?: textResult(errorResult("UNKNOWN_TOOL", "未知设备工具"))
                 "read_image" -> fileVisionTool { imageTools.readImage(args) }
+                "read_images" -> fileVisionTool { imageTools.readImages(args) }
                 in AgentTerminalToolCatalog.names -> textResult(
                     terminalTool {
                         if (toolCall.name == "terminal" && args.optString("action").equals("check_root", ignoreCase = true)) {
@@ -508,6 +509,7 @@ internal class AgentLocalTools(
      */
     private fun familyToolPermissionError(toolName: String): AgentModelClient.ToolResult? = when {
         toolName == "read_image" ||
+            toolName == "read_images" ||
             toolName in AgentTerminalToolCatalog.names ||
             toolName in AgentFileToolCatalog.names ->
             if (!terminalToolsEnabled()) {

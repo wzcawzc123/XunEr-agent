@@ -245,6 +245,8 @@ internal object Prefs {
         "scroll_element" -> "scroll"
         "input_text", "replace_text", "clear_text", "paste_text" -> "type_text"
         "wait", "wait_for_package" -> "wait_for_text"
+        // 批量读图与单张读图共用「读取图片」能力开关（同 wait 家族共享开关的既有模式）。
+        "read_images" -> "read_image"
         "browser_read", "browser_interact", "browser_screenshot" -> "browser_use"
         "search_coloros_notes" -> "search_notes"
         "search_coloros_memories" -> "search_system_memories"
@@ -328,6 +330,7 @@ internal object Prefs {
             migratedDisabled += AgentTerminalToolCatalog.names
             migratedDisabled += AgentFileToolCatalog.names
             migratedDisabled += "read_image"
+            migratedDisabled += "read_images"
         }
         if (Keys.AGENT_DEVICE_DIRECT_TOOLS in disabledLegacyGroups) {
             migratedDisabled += AgentPhoneToolCatalog.direct
