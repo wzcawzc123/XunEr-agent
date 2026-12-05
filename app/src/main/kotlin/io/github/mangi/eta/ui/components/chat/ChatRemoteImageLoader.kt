@@ -41,11 +41,15 @@ internal object ChatRemoteImageLoader {
         AgentHttpClient.client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
             .followRedirects(false).followSslRedirects(false).callTimeout(12, TimeUnit.SECONDS).build()
     }
-    private val previewCache = object : LruCache<String, ImageBitmap>(10 * 1024 * 1024) {
+    /** 预览缓存上限：24 MB 可容纳约 24 张 1080px 缩略图，配合单次搜索上限 24 条，翻过的图不会被立刻淘汰。 */
+    private val previewCache = object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
     }
     private val likesCache = LruCache<String, Int>(100)
     private val previewSlots = Semaphore(2)
+
+    /** 原图保存上限。超出则放弃原图、回退缩略图：Commons 全景原图可达数十 MB。 */
+    private const val MAX_ORIGINAL_BYTES = 20 * 1024 * 1024
     private val directPublicClient by lazy {
         client.newBuilder().proxy(Proxy.NO_PROXY).dns { host ->
             Dns.SYSTEM.lookup(host).filter(::isPublicPreviewAddress)
@@ -112,6 +116,24 @@ internal object ChatRemoteImageLoader {
      * + 公网 DNS 过滤）→ UA 无条件 / Referer 按 host → 最多 4 次重定向跟随。返回 null = 放弃。
      * [RemoteImageStore] 落盘复用此入口，不另写网络层。
      */
+    /**
+     * 落盘专用取字节：把「预览取图」与「保存取图」的代理策略分开。
+     *
+     * Pixiv 图托管在 pximg.net，部分网络下直连不可达；缩略图之所以能显示，是因为走的是
+     * `pixivThumbnail → fetch(client)` 这条**带系统代理**的链路。此前 `ensureLocalFile`
+     * 统一走 [fetchPreviewBytes]（强制 `Proxy.NO_PROXY` 直连），于是「能看见缩略图、
+     * 点开却失败回落网页」（真机复现）。这里让 Pixiv host 走带代理的 [fetch]，
+     * 其余仍走带公网 DNS 过滤的 [fetchPreviewBytes]，SSRF 面不变。
+     */
+    internal suspend fun fetchBytesForStore(rawUrl: String, maxBytes: Int): ByteArray? {
+        val url = publicUrl(rawUrl) ?: return null
+        return if (isPixivHost(url.host)) {
+            fetch(url, maxBytes, imageOnly = true)
+        } else {
+            fetchPreviewBytes(rawUrl, maxBytes)
+        }
+    }
+
     internal suspend fun fetchPreviewBytes(rawUrl: String, maxBytes: Int): ByteArray? {
         val url = publicUrl(rawUrl) ?: return null
         var target = url
@@ -166,6 +188,46 @@ internal object ChatRemoteImageLoader {
                 }
             }
         }
+    }
+
+    /**
+     * 保存到相册时优先取原图：直接给原图直链则用直链，否则从原页链接解析 Pixiv artwork id
+     * 现查 `urls.original`。返回 null 表示拿不到原图，调用方回退保存本地缩略图。
+     */
+    internal suspend fun originalBytesForSave(pageOriginalUrl: String?, pageLink: String?): ByteArray? {
+        pageOriginalUrl?.takeIf(String::isNotBlank)?.let { url ->
+            fetchPreviewBytesOrProxy(url, MAX_ORIGINAL_BYTES)?.let { return it }
+        }
+        val id = pageLink
+            ?.substringAfterLast("/artworks/", "")
+            ?.substringBefore('?')?.trim()
+            ?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        if (id != null) {
+            pixivOriginalUrl(id)?.let { url ->
+                fetchPreviewBytesOrProxy(url, MAX_ORIGINAL_BYTES)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** Pixiv 原图直链：作品信息接口的 `body.urls.original`。非 Pixiv 或查询失败返回 null。 */
+    private suspend fun pixivOriginalUrl(id: String): String? {
+        val url = PixivSearch.artworkApi(id) ?: return null
+        val bytes = fetch(url, 512 * 1024) ?: return null
+        return runCatching {
+            JSONObject(bytes.toString(Charsets.UTF_8))
+                .getJSONObject("body").getJSONObject("urls").optString("original")
+        }.getOrNull()?.takeIf { it.startsWith("https://") }
+    }
+
+    /**
+     * 原图取字节：Pixiv 走带代理的 [fetch]，其他走 [fetchPreviewBytes]（公网 DNS 过滤保 SSRF 面）。
+     * 与 [fetchBytesForStore] 同策略，单独抽出便于原图上限与预览上限分开控制。
+     */
+    private suspend fun fetchPreviewBytesOrProxy(rawUrl: String, maxBytes: Int): ByteArray? {
+        val url = publicUrl(rawUrl) ?: return null
+        return if (isPixivHost(url.host)) fetch(url, maxBytes, imageOnly = true)
+        else fetchPreviewBytes(rawUrl, maxBytes)
     }
 
     suspend fun likes(id: String): Int? {

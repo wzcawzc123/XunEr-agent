@@ -43,6 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,16 +72,25 @@ import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import android.icu.text.CompactDecimalFormat
 import java.util.Locale
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val WorksPerBatch = 8
-private const val PixivDeckTileFraction = 0.86f
+
+/** 打开大图时并发落盘的上限：24 张全量落盘，但不需要同时开 24 个下载。 */
+private const val PREVIEW_STAGE_PARALLEL = 4
+// 与图片卡共用同一组尺寸常量（ChatImageDeck.kt），避免两套牌堆再次分叉。
+private const val PixivDeckTileFraction = ChatDeckTileFraction
+private val PixivArtworkMaxHeight = ChatDeckArtworkMaxHeight
 private val PixivCardMaxWidth = 300.dp
-private val PixivArtworkMaxHeight = 294.dp
 
 internal fun imageGalleryResults(searches: List<ToolActivityMessageUi>): List<ImageSearchResult> =
     searches.filter { it.status == ToolActivityStatusUi.Success }.mapNotNull { ImageSearchResult.decode(it.command) }
@@ -241,26 +252,48 @@ private fun SearchWorks(messageId: String, works: List<ImageSearchWork>) {
     // 标题/「↗」→ 直跳原页（openWork 原逻辑保留不动）。
     val imagePreviewer = LocalChatImagePreviewer.current
     val previewScope = rememberCoroutineScope()
+    /**
+     * 打开大图：把**全部搜索结果**落盘后一起交给预览器，从而在大图里连续滑完所有作品。
+     *
+     * 早先只落盘当前批（8 张），大图滑到头就得回列表再点；24 张上限下这样太绕。
+     * 落盘并发有界（[PREVIEW_STAGE_PARALLEL]），避免一次性开几十个下载。
+     * 被点的那张落盘失败时仍回落打开原页。
+     */
     val openPreview: (ImageSearchWork) -> Unit = { work ->
         val previewer = imagePreviewer
         if (previewer == null) {
             openWork(work)
         } else {
             previewScope.launch {
-                val local = RemoteImageStore.ensureLocalFile(work.thumbnail)
-                if (local != null) {
-                    previewer.open(
-                        images = listOf(local),
-                        initialIndex = 0,
-                        groupKey = "$messageId:${work.id}",
-                        pageLinks = listOf(work.artworkUrl),
-                    )
-                } else {
-                    runCatching { uriHandler.openUri(work.artworkUrl) }
+                val allWorks = works
+                val settledIndex = allWorks.indexOfFirst { it.id == work.id }.coerceAtLeast(0)
+                val localPaths = coroutineScope {
+                    val gate = Semaphore(PREVIEW_STAGE_PARALLEL)
+                    allWorks.map { item ->
+                        async { gate.withPermit { RemoteImageStore.ensureLocalFile(item.thumbnail) } }
+                    }.awaitAll()
                 }
+                if (localPaths.getOrNull(settledIndex) == null) {
+                    runCatching { uriHandler.openUri(work.artworkUrl) }
+                    return@launch
+                }
+                val kept = allWorks.indices.filter { localPaths[it] != null }
+                previewer.open(
+                    images = kept.map { localPaths[it]!! },
+                    initialIndex = kept.indexOf(settledIndex).coerceAtLeast(0),
+                    groupKey = "$messageId:${work.id}",
+                    pageLinks = kept.map { allWorks[it].artworkUrl },
+                    // Commons 结果带原图直链；Pixiv 留空，保存时再由查看器按 artwork 链接现查。
+                    pageOriginals = kept.map { allWorks[it].originalUrl },
+                )
             }
         }
     }
+
+    /**
+     * 保存单张：优先下载原图，失败或超限回退缩略图（`ChatRemoteImageLoader.originalBytes`
+     * 内部已做 20 MB 上限与降级）。此前保存的是 250/500px 缩略图，放大即糊。
+     */
     if (expanded) {
         Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             works.subList(start, end).chunked(2).forEachIndexed { rowIndex, pair ->
@@ -359,7 +392,13 @@ private fun PixivArtwork(
     LaunchedEffect(work.id, showLikes) { if (work.isPixiv && showLikes) likes = ChatRemoteImageLoader.likes(work.id) }
     Box(modifier.clip(ChatArtworkShape).background(MiuixTheme.colorScheme.surfaceContainerHighest)
         .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))) {
-        image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = contentScale) }
+        image?.let { bitmap ->
+            // 方案 B：底层同图铺满 + 模糊压暗，填掉「比例被钳制后 Fit 留白」的空白区域；
+            // 上层仍按原取景规则（激活页 Fit 完整、堆叠页 Crop 填满），画面不裁切也不露空框。
+            Image(bitmap, null, Modifier.fillMaxSize().blur(24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
+            Image(bitmap, null, Modifier.fillMaxSize(), contentScale = contentScale)
+        }
         if (failed && onClick != null) {
             Box(Modifier.align(Alignment.Center).size(48.dp)
                 .clickable(role = Role.Button) { retry++ }, contentAlignment = Alignment.Center) {

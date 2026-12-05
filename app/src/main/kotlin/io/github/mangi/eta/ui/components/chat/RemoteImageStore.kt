@@ -5,6 +5,7 @@
  */
 package io.github.mangi.eta.ui.components.chat
 
+import io.github.mangi.eta.agent.media.ImageDisplayStore
 import io.github.mangi.eta.agent.runtime.AgentAppContext
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -51,15 +52,42 @@ internal object RemoteImageStore {
      * 确保 [rawUrl] 的图已落成本地文件并返回绝对路径；下载失败、超限或拿不到
      * Application Context 时返回 null，调用方据此退回跳原页。
      */
+    /**
+     * 缓存清理：与 `ImageDisplayStore` 同一套策略（30 天过期 + 总量上限，超限删到 80%）。
+     *
+     * 此前只写不删，点开大图越多、`remote-images/` 越大且永不回收。清理只删本地副本，
+     * 原图 URL 仍在搜索结果里，下次查看会按未命中重新下载（[cachedPathOrNull] 的判定）。
+     */
+    fun cleanup(
+        context: android.content.Context,
+        maxAgeDays: Int = 30,
+        maxTotalBytes: Long = 200L * 1024 * 1024,
+        targetRatio: Double = 0.8,
+    ): Int = runCatching {
+        val dir = File(context.filesDir, DIR_NAME)
+        val files = dir.listFiles()?.filter { it.isFile } ?: return@runCatching 0
+        val doomed = ImageDisplayStore.selectForCleanup(
+            files = files,
+            now = System.currentTimeMillis(),
+            maxAgeDays = maxAgeDays,
+            maxTotalBytes = maxTotalBytes,
+            targetRatio = targetRatio,
+        )
+        doomed.count { it.delete() }
+    }.getOrDefault(0)
+
     suspend fun ensureLocalFile(rawUrl: String): String? {
         if (rawUrl.isBlank()) return null
         return withContext(Dispatchers.IO) {
             val context = AgentAppContext.resolve() ?: return@withContext null
             val dir = File(context.filesDir, DIR_NAME)
             cachedPathOrNull(dir, rawUrl)?.let { return@withContext it }
-            val bytes = ChatRemoteImageLoader.fetchPreviewBytes(rawUrl, MAX_BYTES)
+            val bytes = ChatRemoteImageLoader.fetchBytesForStore(rawUrl, MAX_BYTES)
                 ?: return@withContext null
-            writeIfAbsent(dir, rawUrl, bytes)
+            val written = writeIfAbsent(dir, rawUrl, bytes)
+            // 落盘后顺手清理（只 stat，成本低）：否则该目录只增不减。
+            if (written != null) runCatching { cleanup(context) }
+            written
         }
     }
 }
