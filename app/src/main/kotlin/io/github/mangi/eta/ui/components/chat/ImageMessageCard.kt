@@ -9,9 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,7 +27,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -121,12 +123,20 @@ internal fun ImageMessageCard(
                     groupId = messageId,
                     pageCount = items.size,
                     showPager = true,
+                    // 与搜图卡对齐（5.11.0 视觉统一）：翻页器走下方独立行、按真实宽高比自适应、
+                    // 高度共用 ChatDeckArtworkMaxHeight。此前用固定 0.742 比例 + Overlay 翻页器，
+                    // 与搜图卡放在一起明显是两套尺寸语言。
+                    pagerPlacement = ChatDeckPagerPlacement.Below,
+                    artworkRatios = remember(items) {
+                        items.map { it.width to it.height }
+                            .takeIf { sizes -> sizes.all { it.first > 0 && it.second > 0 } }
+                            ?.map { (width, height) -> width.toFloat() / height }
+                    },
                     onSelected = { deckPage = it },
-                ) { page, _, tileModifier ->
+                ) { page, active, tileModifier ->
                     ImageDisplayTile(
                         path = items[page].filePath,
-                        width = items[page].width,
-                        height = items[page].height,
+                        active = active,
                         onClick = {
                             imagePreviewer?.open(
                                 images = paths,
@@ -134,7 +144,6 @@ internal fun ImageMessageCard(
                                 groupKey = messageId,
                             )
                         },
-                        fillRatio = 1f,
                         modifier = tileModifier,
                     )
                 }
@@ -263,49 +272,35 @@ private fun ImageCardActionButton(
 @Composable
 private fun ImageDisplayTile(
     path: String,
-    width: Int,
-    height: Int,
+    active: Boolean,
     onClick: () -> Unit,
-    fillRatio: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val bitmap = rememberChatImageBitmap(source = path, maxDimensionPx = 1600) ?: return
-    val rawRatio = if (width > 0 && height > 0) {
-        width.toFloat() / height.toFloat()
-    } else {
-        bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)
-    }
-    // 与 UserMessageImageCard 一致的取景比例，避免极端长图撑破布局。
-    val ratio = rawRatio.coerceIn(0.54f, 1.85f)
     val shape = RoundedCornerShape(14.dp)
-
-    Box(
-        // 完全尊重外部 modifier：deck 的 tile modifier 已含尺寸约束（width/height），
-        // 这里不能再 fillMaxWidth 覆盖（fillRatio=1f 由 deck 控宽）。
-        modifier = modifier,
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
+    // 尺寸完全交给 deck 的 tile modifier（已按真实宽高比 + maxArtworkHeight 算好），
+    // 这里只负责把位图画满：激活页 Fit 完整呈现、堆叠的后续页 Crop 填满露边——
+    // 与搜图卡 PixivArtwork 的取景规则一致。此前这里再套一层 aspectRatio(钳到 0.54~1.85)
+    // + heightIn(320dp)，与 deck 的尺寸约束互相打架，是两套牌堆观感不一致的根源之一。
+    Box(modifier = modifier.clip(shape), contentAlignment = Alignment.Center) {
+        // 方案 B：底层同图铺满 + 模糊压暗，填掉「比例钳制后 Fit 留白」的空白区域。
+        // 不做 active 判断——堆叠页上层用 Crop 铺满会盖住底层，多余绘制无副作用；
+        // 反之若按 active 判断，滚动/落点期间 active 与当前页可能不同步，会出现漏画空框。
+        Image(bitmap, null, Modifier.fillMaxSize().blur(24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded), contentScale = ContentScale.Crop)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
+        Image(
+            bitmap = bitmap,
+            contentDescription = "工具返回的图片",
+            contentScale = if (active) ContentScale.Fit else ContentScale.Crop,
             modifier = Modifier
-                .fillMaxWidth(fillRatio)
-                .aspectRatio(ratio),
-        ) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = "工具返回的图片",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp)
-                    .clip(shape)
-                    .background(MiuixTheme.colorScheme.surfaceContainerHighest, shape)
-                    .squircleBorder(
-                        width = 0.5.dp,
-                        color = MiuixTheme.colorScheme.outline.copy(alpha = 0.55f),
-                        cornerRadius = 14.dp,
-                    )
-                    .clickable(onClick = onClick),
-            )
-        }
+                .fillMaxSize()
+                .clip(shape)
+                .squircleBorder(
+                    width = 0.5.dp,
+                    color = MiuixTheme.colorScheme.outline.copy(alpha = 0.55f),
+                    cornerRadius = 14.dp,
+                )
+                .clickable(onClick = onClick),
+        )
     }
 }
