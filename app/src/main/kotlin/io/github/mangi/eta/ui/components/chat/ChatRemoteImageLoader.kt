@@ -77,11 +77,22 @@ internal object ChatRemoteImageLoader {
         if (proxy.type() == Proxy.Type.DIRECT) return true
         val address = proxy.address() as? InetSocketAddress ?: return false
         val inet = address.address
-        return if (inet != null) {
-            inet.isLoopbackAddress
-        } else {
-            address.hostString.equals("localhost", ignoreCase = true)
+        if (inet != null) return inet.isLoopbackAddress
+        // 系统 / per-network 代理（Clash 经 LinkProperties.HttpProxy 下发的 127.0.0.1:7890 等）
+        // 常以 unresolved InetSocketAddress 形式到达：address=null、hostString 是字面 IP
+        // 而非 "localhost"。只认主机名会把这类本地回环代理误判成远程代理一票否决，
+        // 导致非 Pixiv 缩略图静默空白（5.10.2）。回环判定要同时覆盖字面 IP 与 localhost。
+        return isLoopbackLiteral(address.hostString)
+    }
+
+    /** 字面量回环地址判定：127.0.0.0/8、::1（含压缩写法）。不做 DNS 解析，避免额外网络面。 */
+    internal fun isLoopbackLiteral(host: String): Boolean {
+        if (host.equals("localhost", ignoreCase = true)) return true
+        if (host.startsWith("127.") && host.count { it == '.' } == 3) {
+            return host.removePrefix("127.").split('.').all { it.toIntOrNull() in 0..255 }
         }
+        val lower = host.lowercase()
+        return lower == "::1" || lower == "0:0:0:0:0:0:0:1" || lower == "[::1]"
     }
 
     fun publicUrl(rawUrl: String): HttpUrl? = rawUrl.takeIf { it.length <= 4_096 }?.toHttpUrlOrNull()?.takeIf {
