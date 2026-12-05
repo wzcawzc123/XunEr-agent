@@ -58,13 +58,7 @@ internal class AgentContextSummarizer(
             }
             put(
                 AgentConversationCodec.userTextMessage(
-                    buildString {
-                        append("请仅根据以上对话历史生成摘要，不要调用任何工具，也不要继续执行任务。")
-                        if (hasProtectedUser) {
-                            append("注意：最新一条用户请求将在摘要后原样保留，请重点概括此前已完成操作、真实结果、关键线索与后续所需事实。")
-                        }
-                        append('\n').append(instructions)
-                    },
+                    compactionPromptText(hasProtectedUser, roleplay),
                 ).put("_eta_compaction_prompt", true),
             )
         }
@@ -129,7 +123,11 @@ internal class AgentContextSummarizer(
             }
             throw invalidSummary()
         }
-        val summary = response.assistantMessage.optString("content").trim()
+        // 出口卫生：摘要任务的指令文本绝不允许混进摘要正文。
+        // 真机实测（conv-6a9cd4e4 fold-4）：摘要模型把请求末尾的任务指令原文回显进了摘要尾部，
+        // 被污染的归档卡随 history 进入下一轮主请求，主模型把它当成现行任务，
+        // 于是用户正常提问却收到一篇新摘要当回复。归档前必须剥掉任何指令回声。
+        val summary = stripCompactionPromptEcho(response.assistantMessage.optString("content"))
         if (summary.isBlank() || summary == "null" || summary.length > MAX_SUMMARY_CHARS) {
             throw invalidSummary()
         }
@@ -182,6 +180,57 @@ internal class AgentContextSummarizer(
     companion object {
         const val MAX_SUMMARY_CHARS = 12_000
         const val TOOL_CALL_ATTEMPT_CODE = "CONTEXT_SUMMARY_TOOL_CALL"
+
+        /** 摘要任务指令的签名句；只有压缩摘要请求会发出这段文本。 */
+        const val COMPACTION_PROMPT_SIGNATURE = "请仅根据以上对话历史生成摘要"
+
+        /** 摘要任务指令块的收尾句（后面跟字符上限数字）。 */
+        private const val COMPACTION_PROMPT_END_MARKER = "只输出摘要正文，不超过"
+
+        /**
+         * 摘要任务的提问文本（`_eta_compaction_prompt` 消息正文）。
+         * 抽为纯函数，回归测试「指令回声剥离」用的就是线上同一份字符串。
+         */
+        fun compactionPromptText(hasProtectedUser: Boolean): String =
+            compactionPromptText(hasProtectedUser, roleplay = false)
+
+        private fun compactionPromptText(hasProtectedUser: Boolean, roleplay: Boolean): String = buildString {
+            append(COMPACTION_PROMPT_SIGNATURE).append("，不要调用任何工具，也不要继续执行任务。")
+            if (hasProtectedUser) {
+                append("注意：最新一条用户请求将在摘要后原样保留，请重点概括此前已完成操作、真实结果、关键线索与后续所需事实。")
+            }
+            append('\n').append(buildSummaryInstructions(roleplay))
+        }
+
+        /**
+         * 剥离摘要正文中回显的摘要任务指令（摘要出口卫生）。
+         *
+         * 个别模型会把请求末尾的任务指令原文（或只抄一半）回显进摘要正文；被污染的归档卡
+         * 随 history 进入下一轮主请求后，主模型把这段指令当成现行任务作答——症状就是
+         * 「用户正常提问，回复位置却是一篇新摘要」（真机实测，见 runSummaryRequest 注释）。
+         *
+         * 两级处理：先整段移除已知指令全文（含/不含「最新用户请求保留」句、roleplay 两种变体），
+         * 再兜底截掉从签名句起的任何残留指令块（截断回显）。
+         */
+        internal fun stripCompactionPromptEcho(summary: String): String {
+            var text = summary
+            for (hasProtectedUser in listOf(true, false)) {
+                for (roleplayVariant in listOf(true, false)) {
+                    text = text.replace(compactionPromptText(hasProtectedUser, roleplayVariant), "\n")
+                }
+            }
+            val signature = text.indexOf(COMPACTION_PROMPT_SIGNATURE)
+            if (signature >= 0) {
+                text = text.substring(0, signature)
+            }
+            return text.trim().trimEnd('\n').trim()
+        }
+
+        /** 判定消息正文是否是压缩摘要任务的提问（标记在序列化往返中丢失后仍可识别）。 */
+        internal fun isCompactionPromptContent(content: String): Boolean {
+            val head = content.trimStart()
+            return head.startsWith(COMPACTION_PROMPT_SIGNATURE) && head.contains(COMPACTION_PROMPT_END_MARKER)
+        }
 
         /** 摘要指令；抽为纯函数以便单测「进度与剩余」等结构性要求不被回归删除。 */
         fun buildSummaryInstructions(roleplay: Boolean): String =

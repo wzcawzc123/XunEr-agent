@@ -120,7 +120,8 @@ internal object VertexContentHistory {
             messages.optJSONObject(it)?.let(GeminiEphemeralState::isRunStart) == true
         } ?: (messages.length() - 1 downTo 0).firstOrNull {
             messages.optJSONObject(it)?.let { message ->
-                message.optString("role") == "user" && !message.optBoolean("_eta_observation")
+                message.optString("role") == "user" && !message.optBoolean("_eta_observation") &&
+                    !message.optBoolean("_eta_steering") && !message.optBoolean("_eta_nudge")
             } == true
         } ?: messages.length()
 
@@ -152,9 +153,24 @@ internal object VertexContentHistory {
             val role = message.optString("role")
             if (role == "system") continue
             val nativeParts = GeminiEphemeralState.vertexParts(message)
+            val orphanToolImages = if (role == "tool" && message.optString("tool_call_id") !in liveCalls) {
+                toolResultImages[message.optString("tool_call_id")].orEmpty()
+            } else {
+                emptyList()
+            }
             if (index < start || (role == "assistant" && nativeParts == null) ||
-                (role == "tool" && message.optString("tool_call_id") !in liveCalls)
+                (role == "tool" && message.optString("tool_call_id") !in liveCalls && orphanToolImages.isEmpty())
             ) {
+                if (orphanToolImages.isNotEmpty()) {
+                    // 工具结果无法回挂原生 functionResponse（原生 parts 缺失或调用标识失配）时，
+                    // 仍以用户回合送出图片，不能随文本历史一起静默丢掉像素。
+                    flushHistory()
+                    val parts = JSONArray()
+                    parts.put(JSONObject().put("text", historyText(message)))
+                    for (image in orphanToolImages) parts.put(imagePart(image.reference, image.mimeType))
+                    appendTurn("user", parts)
+                    continue
+                }
                 history += historyText(message)
                 continue
             }
@@ -183,7 +199,20 @@ internal object VertexContentHistory {
                 }
                 "tool" -> {
                     val callId = message.getString("tool_call_id")
-                    val call = liveCalls.remove(callId) ?: continue
+                    val call = liveCalls.remove(callId)
+                    if (call == null) {
+                        // 无法回挂原生 functionResponse 时图片仍以用户回合送出，不得静默丢。
+                        val orphanImages = toolResultImages[callId].orEmpty()
+                        if (orphanImages.isNotEmpty()) {
+                            val parts = JSONArray()
+                            parts.put(JSONObject().put("text", historyText(message)))
+                            for (image in orphanImages) parts.put(imagePart(image.reference, image.mimeType))
+                            appendTurn("user", parts)
+                        } else {
+                            history += historyText(message)
+                        }
+                        continue
+                    }
                     val raw = providerMessageText(message.opt("content"))
                     val responsePayload = parseResponseObject(raw)
                     val functionResponse = JSONObject()

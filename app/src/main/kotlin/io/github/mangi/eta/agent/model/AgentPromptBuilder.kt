@@ -33,7 +33,17 @@ internal object AgentPromptBuilder {
             extraSystemContext,
         )
         AgentConversationCodec.pruneSensitiveToolCalls(history).forEach { item ->
-            runCatching { AgentConversationCodec.toJsonObject(item) }.getOrNull()?.let(messages::put)
+            // 主请求装配防线：摘要任务的提问绝不进主请求——带标记的直接跳过；
+            // 标记在序列化往返中丢失后按正文识别（真机存量数据就是无标记形态）。
+            if (item.role == "user" && AgentContextSummarizer.isCompactionPromptContent(item.content)) return@forEach
+            // 存量污染归档卡（摘要正文尾部带着指令回声）进请求前就地净化，
+            // 让旧会话无需迁移也不再把「摘要任务」带给主模型。
+            val sanitized = if (item.contextSummary) {
+                item.copy(content = AgentContextSummarizer.stripCompactionPromptEcho(item.content))
+            } else {
+                item
+            }
+            runCatching { AgentConversationCodec.toJsonObject(sanitized) }.getOrNull()?.let(messages::put)
         }
         messages.put(AgentConversationCodec.userMessage(prompt, images))
         return messages
@@ -149,7 +159,7 @@ internal object AgentPromptBuilder {
                     "对同一个文件夹操作时，按当前步骤所需能力切换 environment 并使用该环境对应的路径（例如在 linux 下用 git/python/node/apktool 处理该目录中的文件，需要调用 pm/am 等 Android 系统能力时直接切回 android 用对应宿主路径操作同一文件）。" +
                     "ready=true 仅表示基础 rootfs 已安装；curl、git、jq、rg、fd、sqlite3、wget、ps 等常用工具是否已装看 common_tools，python、node、ssh、apk_analysis 等可选组件看 profiles；ready=false 时若任务依赖 Linux 开发环境，提示用户在设置中安装，不要退回 android 硬跑不存在的开发命令。" +
                     "分析 APK 使用 Linux 环境的 APK 分析工具；未安装时提示用户在设置中安装，当前 apktool 不支持回编译。" +
-                    "读取图片内容调用 read_image；同一轮最多读取一张，观察返回内容后再读下一张。" +
+                    "读取图片内容调用 read_image；同一轮最多读取 3 张，可一次观察多张图片后再继续。" +
                     "图片归因规则：工具（read_image/observe_screen）返回的图片只出现在工具结果之后紧邻的图片观察消息里；" +
                     "用户消息中的图片是用户附件，不是任何工具的返回。判断工具读到了什么时，只能依据紧随该工具调用的观察消息内的图片，" +
                     "禁止把用户附件或其他历史图片当成工具结果；若观察消息缺失或图片已被省略，必须重新调用工具取图，不得凭附件作答。" +

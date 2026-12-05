@@ -9,7 +9,7 @@ internal object AgentFileVisionToolCatalog {
         tools.put(
             AgentToolSchema.function(
                 name = "read_image",
-                description = "读取用户指定路径或系统相册 URI 中的一张图片，并作为视觉输入提供给模型，同时会在对话中显示给用户，用户可点击查看大图并保存到相册。同一轮最多调用一次；需要查看多张图片时，等待当前图片返回并观察后，再在下一轮读取下一张。",
+                description = "读取用户指定路径或系统相册 URI 中的一张图片，并作为视觉输入提供给模型，同时会在对话中显示给用户，用户可点击查看大图并保存到相册。同一轮最多调用 3 张；并行调用时各自独立返回，模型可一次观察多张图片后再继续。",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put(
