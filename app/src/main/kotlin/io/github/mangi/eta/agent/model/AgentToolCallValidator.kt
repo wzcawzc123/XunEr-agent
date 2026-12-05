@@ -214,7 +214,12 @@ internal class AgentToolCallValidator(tools: JSONArray) {
         }
         val enum = schema.optJSONArray("enum")
         if (enum != null && (0 until enum.length()).none { jsonEquals(enum.opt(it), value) }) {
-            return "$path 不在允许值集合中"
+            // 带上收到的值与允许集合：只说「不在允许值集合中」时，模型只能再猜一次
+            // （真机出现同一错误连报两次），用户也无法定位。
+            val allowed = (0 until enum.length())
+                .mapNotNull { enum.opt(it)?.takeUnless { v -> v == JSONObject.NULL }?.toString() }
+                .joinToString("/")
+            return "$path 不在允许值集合中（收到 ${value}，允许 $allowed）"
         }
 
         return when (value) {
