@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.luminance
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.agent.media.ImageDisplayPayload
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
@@ -65,6 +68,7 @@ import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.LocalAgentBrowserSession
+import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusRunning
 import io.github.mangi.eta.ui.components.StatusSuccess
@@ -359,13 +363,18 @@ private fun ToolActivityDetail(
     showBrowserShortcut: Boolean,
     onOpenBrowser: () -> Unit,
 ) {
+    // 图片负载的 command 是一段 JSON，直接摊在命令块里既难读也没用；
+    // 这里换成缩略图条——debug 图折叠在工作过程里，展开即可看到真图（5.13.0）。
+    val imagePayload = remember(message.command) { message.imageDisplayPayload() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 2.dp, bottom = 8.dp, end = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (!message.command.isNullOrBlank()) {
+        if (imagePayload != null) {
+            WorkImageStrip(items = imagePayload.images, groupKey = message.id)
+        } else if (!message.command.isNullOrBlank()) {
             ToolCommandBlock(command = message.command, context = message.argumentsSummary)
         }
         val result = message.resultSummary?.takeIf(String::isNotBlank)
@@ -407,6 +416,76 @@ private fun ToolActivityDetail(
         }
     }
 }
+
+/**
+ * 工作过程展开后的图片缩略图条：debug 图与超出每轮上限被折叠的结果图都在这里露出真图。
+ *
+ * 横向可滑动；单张固定高度、宽度按真实宽高比限幅（极端比例不会挤成一条缝）；
+ * 点任意一张进全屏预览，与结果卡片共用同一个预览器与 groupKey——同一次调用的几张图能左右翻。
+ *
+ * 位图是异步解码的：解码完成前保留同尺寸占位底色，避免展开瞬间整行高度塌陷再跳起。
+ */
+@Composable
+internal fun WorkImageStrip(
+    items: List<ImageDisplayPayload.Item>,
+    groupKey: String,
+) {
+    val previewer = LocalChatImagePreviewer.current
+    val paths = remember(items) { items.map { it.filePath } }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items.forEachIndexed { index, item ->
+            key(item.id) {
+                val ratio = if (item.width > 0 && item.height > 0) {
+                    item.width.toFloat() / item.height
+                } else {
+                    1f
+                }
+                val tileHeight = WORK_IMAGE_STRIP_HEIGHT
+                val tileWidth = tileHeight * ratio.coerceIn(
+                    WORK_IMAGE_STRIP_RATIO_MIN,
+                    WORK_IMAGE_STRIP_RATIO_MAX,
+                )
+                val shape = RoundedCornerShape(10.dp)
+                val bitmap = rememberChatImageBitmap(source = item.filePath, maxDimensionPx = 480)
+                Box(
+                    modifier = Modifier
+                        .size(width = tileWidth, height = tileHeight)
+                        .clip(shape)
+                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                        .clickable {
+                            previewer?.open(images = paths, initialIndex = index, groupKey = groupKey)
+                        },
+                ) {
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = stringResource(R.string.chat_view_image),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(shape)
+                                .squircleBorder(
+                                    width = 0.5.dp,
+                                    color = MiuixTheme.colorScheme.outline.copy(alpha = 0.55f),
+                                    cornerRadius = 10.dp,
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 缩略图条：固定高度 + 按比例限幅的宽度（极端比例不会压成薄条或拉成长条）。 */
+private val WORK_IMAGE_STRIP_HEIGHT = 72.dp
+private const val WORK_IMAGE_STRIP_RATIO_MIN = 0.6f
+private const val WORK_IMAGE_STRIP_RATIO_MAX = 2.0f
 
 /**
  * 运行计时只在工具执行中组合，每秒仅使这一小段文字重组。起点按条目身份保存，

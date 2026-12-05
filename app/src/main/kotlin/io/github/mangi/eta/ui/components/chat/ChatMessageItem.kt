@@ -367,8 +367,9 @@ internal fun ChatMessageItem(
                 searches = listOf(message),
                 modifier = modifier,
             )
-            // 工具读取的图片（read_image 等）：走图片展示卡片，可点开大图、可保存。
-            ImageDisplayPayload.decode(message.command)?.images?.isNotEmpty() == true -> ImageMessageCard(
+            // 工具读取的图片（read_image 等）：只有 visibility=result 才走图片卡片；
+            // debug 图不在消息流里出现（折叠进工作过程，展开可见缩略图），此处无需额外分支。
+            message.isResultImageCard() -> ImageMessageCard(
                 message = message,
                 imagePreviewer = LocalChatImagePreviewer.current,
                 modifier = modifier,

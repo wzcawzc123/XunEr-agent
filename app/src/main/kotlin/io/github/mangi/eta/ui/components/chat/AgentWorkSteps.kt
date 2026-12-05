@@ -3,6 +3,7 @@ package io.github.mangi.eta.ui.components.chat
 import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.media.ImageDisplayPayload
+import io.github.mangi.eta.agent.media.ImageDisplayVisibility
 import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
@@ -47,7 +48,7 @@ internal fun List<AgentChatMessageUi>.toWorkSteps(): List<AgentWorkStep> = build
 
     this@toWorkSteps.forEach { message ->
         if (message is ToolActivityMessageUi && message.toolName !in UNGROUPED_TOOLS &&
-            !message.isImageDisplayTool()
+            !message.hasVisibleArtwork()
         ) {
             if (run.isNotEmpty() && run.first().toolName != message.toolName) flushRun()
             run += message
@@ -65,19 +66,43 @@ private val UNGROUPED_TOOLS = setOf("browser_use", "subagent")
  * 图片类结果要在消息流里渲染成图片卡片时，不能被收进「工作过程」折叠块或同名工具分组，
  * 否则图片永远不可见（v5.9.0 真机 bug）。
  *
- * 判定按 **payload** 而非工具名（5.11.0 发图语义）：只有真正在对话中展示的图
- * （show_to_user=true，command 带展示负载）才放行成卡片；工作图（show_to_user=false、
- * command 为空）回归上游样式——折叠进工作块当占位行，消息流保持干净。
+ * 判定按 **payload 语义**而非工具名（5.11.0 起）：
+ *  - [hasImageDisplayPayload]：任何带图片负载的调用（result 或 debug 都有真图可看），
+ *    这类消息在时间线里必须独立成节点，不能被同名工具分组吞掉；
+ *  - [isResultImageCard]：只有声明为 result 的才外露成对话里的图片卡片；
+ *    debug（含未知/旧值）折叠进工作过程，展开后由工作过程渲染缩略图。
  *
  * 性能：本判定在时间线每次重组都会对全部工具消息求值，payload 解码（JSON 解析）
  * 不能对每条命令都跑——先做廉价子串预筛，命中 `images` 键才真正解码。
  */
-internal fun ToolActivityMessageUi.isImageDisplayTool(): Boolean =
-    ImageSearch.isTool(toolName) ||
-        (
-            command?.contains(IMAGE_PAYLOAD_HINT) == true &&
-                ImageDisplayPayload.decode(command)?.images?.isNullOrEmpty() == false
-        )
+internal fun ToolActivityMessageUi.imageDisplayPayload(): ImageDisplayPayload? {
+    val raw = command ?: return null
+    if (!raw.contains(IMAGE_PAYLOAD_HINT)) return null
+    return ImageDisplayPayload.decode(raw)?.takeIf { it.images.isNotEmpty() }
+}
+
+internal fun ToolActivityMessageUi.hasImageDisplayPayload(): Boolean = imageDisplayPayload() != null
+
+internal fun ToolActivityMessageUi.isResultImageCard(): Boolean =
+    imageDisplayPayload()?.visibilityKind == ImageDisplayVisibility.Result
+
+/**
+ * 需要在消息流里外露成卡片的工具消息：搜图卡片 + 结果图卡片。
+ *
+ * 搜图走的是独立 payload（[ImageSearch] 的 works/results），不经过 [ImageDisplayPayload]，
+ * 但它同样是「用户要看的结果」，必须外露——所以两类并在这里，而不是二选一。
+ */
+internal fun ToolActivityMessageUi.isCardRenderingTool(): Boolean =
+    ImageSearch.isTool(toolName) || isResultImageCard()
+
+/**
+ * 带真图可看的工具消息：外露卡片 + 折叠的调试图。
+ *
+ * 调试图虽然不占消息流，但工作过程展开后要能独立成一行显示缩略图，
+ * 所以也不能被同名工具分组合并（否则会被折成「read_image · 3 次调用」而看不到图）。
+ */
+internal fun ToolActivityMessageUi.hasVisibleArtwork(): Boolean =
+    ImageSearch.isTool(toolName) || hasImageDisplayPayload()
 
 private const val IMAGE_PAYLOAD_HINT = "\"images\""
 
