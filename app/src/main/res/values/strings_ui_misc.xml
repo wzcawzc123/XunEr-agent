@@ -224,6 +224,7 @@
   <string name="ui_misc_enabled_with_value">On · %1$s</string>
   <string name="ui_misc_saving">Saving…</string>
   <string name="ui_misc_image_saved_gallery">Saved to gallery Pictures/Eta</string>
+  <string name="ui_misc_image_saved_gallery_preview">Original unavailable, saved preview image</string>
   <string name="ui_misc_save_failed_retry">Save failed. Please try again</string>
   <string name="ui_misc_share">Share</string>
   <string name="ui_misc_share_failed">Share failed</string>

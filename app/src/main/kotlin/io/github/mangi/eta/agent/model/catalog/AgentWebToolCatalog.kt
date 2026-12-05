@@ -20,7 +20,8 @@ internal object AgentWebToolCatalog {
                     .put("description", "目标是动漫、漫画或游戏里的虚构角色时填 acg_character，包括仅按角色名搜图。目标含义不确定或属于现实事物时填 general。"))
                 .put("pixiv_query", text("可选，适合 Pixiv 的常用角色标签，如フータオ、初音ミク。", PixivSearch.MAX_QUERY_LENGTH))
                 .put("commons_query", text("可选，通用图源查找用最准确的名称，必要时使用英文通用名。", ImageSearch.MAX_QUERY_LENGTH))
-                .put("max_results", integer("希望返回的图片数，默认 8。", 1, 12)))
+                .put("max_results", integer("希望返回的图片数，默认 8。", 1, 24))
+                .put("fresh", boolean("用户明确要求重新搜索/从头看时传 true，清空该关键词的翻页记录。")))
                 .put("required", JSONArray().put("query"))
                 .put("additionalProperties", false),
         ))
@@ -59,4 +60,7 @@ internal object AgentWebToolCatalog {
     private fun integer(description: String, minimum: Int, maximum: Int): JSONObject =
         JSONObject().put("type", "integer").put("minimum", minimum).put("maximum", maximum)
             .put("description", description)
+
+    private fun boolean(description: String): JSONObject =
+        JSONObject().put("type", "boolean").put("description", description)
 }

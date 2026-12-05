@@ -17,6 +17,9 @@ internal object PixivSearch {
     const val SITE = "https://www.pixiv.net/"
     const val MAX_QUERY_LENGTH = 100
     private const val MAX_WORKS = 24
+
+    /** Pixiv 搜索翻页上限：防御性钳制，避免异常参数把页码推到很远。 */
+    private const val MAX_PAGE = 50
     private val idPattern = Regex("[0-9]{1,16}")
     private val site = requireNotNull(SITE.toHttpUrlOrNull())
     private val huTaoName = Regex("""(?i)(?<![黑山野])胡桃(?![木仁树樹夹夾油]|[种種]子)|フータオ|\bhu[ -]+tao\b""")
@@ -49,9 +52,11 @@ internal object PixivSearch {
         if (query.isBlank() || query.length > MAX_QUERY_LENGTH || query.any(Char::isISOControl)) {
             return failure("INVALID_ARGUMENT", "请提供 1 到 $MAX_QUERY_LENGTH 个字符的作品关键词")
         }
+        // 页码由调用方控制：同一关键词连续搜索时递增，翻到后面的作品而不是重端同一批。
+        val page = args.optInt("page", 1).coerceIn(1, MAX_PAGE)
         val url = site.newBuilder().addPathSegments("ajax/search/illustrations").addPathSegment(query)
             .addQueryParameter("word", query).addQueryParameter("mode", "safe")
-            .addQueryParameter("type", "illust").addQueryParameter("p", "1").build()
+            .addQueryParameter("type", "illust").addQueryParameter("p", page.toString()).build()
         return try {
             val response = transport.request(url.toString(), "GET", headers = mapOf("Referer" to SITE))
             if (response.status != 200 || response.truncated ||

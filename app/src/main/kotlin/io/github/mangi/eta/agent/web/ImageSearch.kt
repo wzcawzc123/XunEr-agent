@@ -45,6 +45,8 @@ internal data class ImageSearchWork(
     val height: Int = 0,
     val sourceUrl: String? = null,
     val license: String? = null,
+    /** 原图直链：Commons 搜索时可直接取到；Pixiv 为空，保存原图时按 artwork id 现查。 */
+    val originalUrl: String? = null,
 ) {
     // Missing source URLs identify Pixiv works saved before generic search was introduced.
     val isPixiv: Boolean get() = sourceUrl == null
@@ -57,6 +59,26 @@ internal data class ImageSearchLink(val title: String, val url: String)
 
 internal object ImageSearch {
     const val TOOL_NAME = "image_search"
+
+    /**
+     * 同一关键词的 Pixiv 翻页进度。
+     *
+     * 0 0 之前每次搜索都请求第 1 页，二次搜索必然重端同一批头部作品；这里记住「已返回的
+     * 作品 id」与「下一页页码」，让第二次搜索自然翻到后面。按关键词记（而非会话 id），
+     * 因为工具层拿不到会话上下文；效果等价——同一角色连续搜就是逐页往后翻。
+     * 调用方显式传 `fresh=true`（用户说「重新搜」）时清零重来。
+     */
+    private data class PixivPagingState(
+        var nextPage: Int = 1,
+        val seenIds: MutableSet<String> = mutableSetOf(),
+        var touchedAt: Long = 0L,
+    )
+
+    private val pixivPagingStates = java.util.concurrent.ConcurrentHashMap<String, PixivPagingState>()
+
+    /** 翻页状态闲置多久后自动作废：久不搜索时重新从头给，避免永远只剩「没有更多」。 */
+    private const val PAGING_TTL_MS = 30L * 60 * 1000
+
     const val MAX_QUERY_LENGTH = 180
     const val USER_AGENT = "Eta/4.0 (https://github.com/Mangi-11/Eta)"
     private val commons = "https://commons.wikimedia.org/w/api.php".toHttpUrl()
@@ -88,7 +110,9 @@ internal object ImageSearch {
         requestText: String? = null,
     ): AgentModelClient.ToolResult = execute(
         args, pixivEnabled,
-        pixivSearch = { PixivSearch.execute(transport, JSONObject().put("query", it)) },
+        pixivSearch = { tag, page ->
+            PixivSearch.execute(transport, JSONObject().put("query", tag).put("page", page))
+        },
         commonsSearch = { query, limit -> searchCommons(transport, query, limit) },
         webSearch = webSearch,
         requestText = requestText,
@@ -97,7 +121,7 @@ internal object ImageSearch {
     internal fun execute(
         args: JSONObject,
         pixivEnabled: Boolean,
-        pixivSearch: (String) -> AgentModelClient.ToolResult,
+        pixivSearch: (String, Int) -> AgentModelClient.ToolResult,
         commonsSearch: (String, Int) -> List<ImageSearchWork>,
         webSearch: ((JSONObject) -> String)?,
         requestText: String? = null,
@@ -121,7 +145,7 @@ internal object ImageSearch {
                 args.optString("subject_type") == "acg_character")
         val preferPixiv = !excluded && (explicitlyRequested || categoryMatch)
         val initial = ImageSearchResult(query.take(MAX_QUERY_LENGTH))
-        if (!validQuery(query, MAX_QUERY_LENGTH) || limit !in 1..12 || source !in setOf("auto", "pixiv", "web")) {
+        if (!validQuery(query, MAX_QUERY_LENGTH) || limit !in 1..24 || source !in setOf("auto", "pixiv", "web")) {
             return response(initial.copy(notice = "invalid"), ok = false)
         }
         val otherSourcesUrl = "https://duckduckgo.com/".toHttpUrl().newBuilder()
@@ -136,20 +160,46 @@ internal object ImageSearch {
                 return respond(initial.copy(notice = "pixiv_disabled", otherSourcesUrl = otherSourcesUrl), ok = false)
             }
             val preferred = args.optString("pixiv_query").trim().takeIf { validQuery(it, PixivSearch.MAX_QUERY_LENGTH) }
-            var result: ImageSearchResult? = null
-            for (tag in PixivSearch.searchTags(preferred, query.take(PixivSearch.MAX_QUERY_LENGTH))) {
-                val attempted = pixivSearch(tag)
-                val failure = JSONObject(attempted.content).optString("code")
-                if (failure == "WEB_CANCELLED") throw WebRequestException(failure, "搜图已取消")
-                val decoded = ImageSearchResult.decode(attempted.command)
-                if (decoded == null) {
-                    pixivError = failure.ifBlank { "PIXIV_INVALID_RESPONSE" }
-                    break
+            // 翻页状态：同一关键词第二次搜索自动往后翻，并跳过已发过的作品。
+            val fresh = args.optBoolean("fresh", false)
+            val pagingKey = "pixiv|${preferred.orEmpty()}|${query.take(PixivSearch.MAX_QUERY_LENGTH)}"
+            val paging = synchronized(pixivPagingStates) {
+                val now = System.currentTimeMillis()
+                val existing = pixivPagingStates[pagingKey]
+                if (fresh || existing == null || now - existing.touchedAt > PAGING_TTL_MS) {
+                    // touchedAt 必须在这里就写 now：若留默认 0，下一次判断 now-0 恒大于 TTL，
+                    // 会被当成过期而重置回第 1 页（首版实现踩过）。
+                    PixivPagingState(touchedAt = now).also { pixivPagingStates[pagingKey] = it }
+                } else {
+                    existing.touchedAt = now
+                    existing
                 }
-                result = decoded
-                if (decoded.works.isNotEmpty()) break
             }
-            pixivWorks = result?.works?.take(limit).orEmpty()
+            var result: ImageSearchResult? = null
+            val collected = mutableListOf<ImageSearchWork>()
+            for (tag in PixivSearch.searchTags(preferred, query.take(PixivSearch.MAX_QUERY_LENGTH))) {
+                var page = paging.nextPage
+                while (collected.size < limit && page <= 50) {
+                    val attempted = pixivSearch(tag, page)
+                    val failure = JSONObject(attempted.content).optString("code")
+                    if (failure == "WEB_CANCELLED") throw WebRequestException(failure, "搜图已取消")
+                    val decoded = ImageSearchResult.decode(attempted.command)
+                    if (decoded == null) {
+                        pixivError = failure.ifBlank { "PIXIV_INVALID_RESPONSE" }
+                        break
+                    }
+                    result = decoded
+                    val unseen = decoded.works.filterNot { it.id in paging.seenIds }
+                    collected += unseen
+                    paging.seenIds += decoded.works.map { it.id }
+                    page += 1
+                    // 该页没拿到新作品（到底，或整页都是已发过的）→ 不再为这个标签继续翻。
+                    if (unseen.isEmpty() || decoded.works.size < limit) break
+                }
+                paging.nextPage = page
+                if (collected.isNotEmpty()) break
+            }
+            pixivWorks = collected.take(limit)
             pixivStatus = when {
                 pixivWorks.isNotEmpty() -> "found"
                 pixivError != null -> "failed"
@@ -158,6 +208,8 @@ internal object ImageSearch {
             if (onlyPixiv || pixivWorks.size >= limit) {
                 val notice = when {
                     pixivStatus == "failed" -> "pixiv_failed"
+                    // 全被去重挡掉 = 该关键词已经翻到底，明确告知而不是静默返回空。
+                    pixivWorks.isEmpty() && paging.seenIds.isNotEmpty() -> "pixiv_exhausted"
                     pixivWorks.isEmpty() -> "pixiv_empty"
                     else -> null
                 }
@@ -252,6 +304,10 @@ internal object ImageSearch {
                     thumbnail = thumbnail.newBuilder().query(null).build().toString(), pages = 1,
                     width = image.optInt("thumbwidth"), height = image.optInt("thumbheight"),
                     sourceUrl = source.toString(), license = text("LicenseShortName", 36).ifBlank { null },
+                    // 原图直链（imageinfo.url），保存原图时优先使用；取不到则回退缩略图。
+                    originalUrl = publicHttps(image.optString("url"))
+                        ?.takeIf { it.host == "upload.wikimedia.org" }
+                        ?.let { it.newBuilder().query(null).build().toString() },
                 )
             }.distinctBy(ImageSearchWork::artworkUrl).take(limit)
     }
