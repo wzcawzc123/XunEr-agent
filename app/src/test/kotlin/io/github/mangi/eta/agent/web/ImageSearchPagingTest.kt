@@ -9,8 +9,7 @@ import org.junit.Test
 /**
  * 同一关键词连续搜索必须逐页往后翻，不能重端同一批。
  *
- * 用注入的假搜索器验证翻页决策本身（不触网）：第一次给 p1，第二次应当请求 p2，
- * 且已返回过的作品 id 要被过滤掉。
+ * 用注入的假搜索器验证翻页决策本身（不触网）。
  */
 class ImageSearchPagingTest {
 
@@ -32,23 +31,23 @@ class ImageSearchPagingTest {
         command = r.encode(),
     )
 
+    private fun args(query: String, fresh: Boolean = false, pixivQuery: String? = null) = JSONObject().apply {
+        put("query", query)
+        put("source", "pixiv")
+        pixivQuery?.let { put("pixiv_query", it) }
+        put("max_results", 24)
+        if (fresh) put("fresh", true)
+    }
+
     @Test
     fun consecutiveSearchesAdvanceToNextPageAndSkipSeenIds() {
         val calls = mutableListOf<Int>()
-        // 每次返回不同 id 的一批，模拟 Pixiv 第 N 页。
         val fakeSearch: (String, Int) -> AgentModelClient.ToolResult = { tag, page ->
             calls += page
             toolResult(result(tag, (1..24).map { "p${page}-$it" }))
         }
-        val args = JSONObject()
-            .put("query", "paging-test-character")
-            .put("source", "pixiv")
-            .put("pixiv_query", "paging-test-character")
-            .put("max_results", 24)
-            .put("fresh", true)
-
         val first = ImageSearch.execute(
-            args = args,
+            args = args("paging-test-character", fresh = true, pixivQuery = "paging-test-character"),
             pixivEnabled = true,
             pixivSearch = fakeSearch,
             commonsSearch = { _, _ -> emptyList() },
@@ -59,22 +58,77 @@ class ImageSearchPagingTest {
         assertEquals(listOf(1), calls)
         assertTrue(firstWorks.all { it.id.startsWith("p1-") })
 
-        // 第二次：同一关键词、不带 fresh
         val second = ImageSearch.execute(
-            args = JSONObject()
-                .put("query", "paging-test-character")
-                .put("source", "pixiv")
-                .put("pixiv_query", "paging-test-character")
-                .put("max_results", 24),
+            args = args("paging-test-character", pixivQuery = "paging-test-character"),
             pixivEnabled = true,
             pixivSearch = fakeSearch,
             commonsSearch = { _, _ -> emptyList() },
             webSearch = null,
         )
         val secondWorks = ImageSearchResult.decode(second.command)?.works.orEmpty()
-
         assertEquals("第二次应当请求第 2 页", listOf(1, 2), calls)
         assertEquals(24, secondWorks.size)
         assertTrue("第二次结果必须是第 2 页的作品", secondWorks.all { it.id.startsWith("p2-") })
+    }
+
+    @Test
+    fun explicitPixivTagWinsOverQueryVariants() {
+        assertEquals("gordia", ImageSearch.pagingKeyOf("Gordia", "格尔黛 Gordia 鸣潮 Wuthering Waves"))
+        assertEquals("gordia", ImageSearch.pagingKeyOf("gordia", "戈尔迪亚 鸣潮"))
+    }
+
+    @Test
+    fun queryVariantKeepsSamePagingKeyWithoutExplicitTag() {
+        // 真机案例：同一角色的三次搜索，用完整串做 key 会各自重置。
+        val a = ImageSearch.pagingKeyOf(null, "格尔黛 Gordia 鸣潮 Wuthering Waves")
+        val b = ImageSearch.pagingKeyOf(null, "格尔黛 Gordia 鸣潮")
+        assertEquals("协和用修饰词差异不应该换组", a, b)
+        assertEquals("格尔黛 gordia", a)
+        // 换成日文名属于实质不同的检索，允许另起一组
+        val c = ImageSearch.pagingKeyOf(null, "格尔黛 ゴルディア 鳴潮")
+        assertTrue(c != a)
+    }
+
+    @Test
+    fun variantQueryContinuesPagingInSameGroup() {
+        val calls = mutableListOf<Int>()
+        val fakeSearch: (String, Int) -> AgentModelClient.ToolResult = { tag, page ->
+            calls += page
+            toolResult(result(tag, (1..24).map { "p${page}-$it" }))
+        }
+        ImageSearch.execute(
+            args = args("格尔黛 Gordia 鸣潮 Wuthering Waves", fresh = true),
+            pixivEnabled = true,
+            pixivSearch = fakeSearch,
+            commonsSearch = { _, _ -> emptyList() },
+            webSearch = null,
+        )
+        ImageSearch.execute(
+            args = args("格尔黛 Gordia 鸣潮"),
+            pixivEnabled = true,
+            pixivSearch = fakeSearch,
+            commonsSearch = { _, _ -> emptyList() },
+            webSearch = null,
+        )
+        assertEquals("补/删修饰词后应继续翻到第 2 页", listOf(1, 2), calls)
+    }
+
+    @Test
+    fun freshResetsPagingGroup() {
+        val calls = mutableListOf<Int>()
+        val fakeSearch: (String, Int) -> AgentModelClient.ToolResult = { tag, page ->
+            calls += page
+            toolResult(result(tag, (1..24).map { "p${page}-$it" }))
+        }
+        repeat(2) {
+            ImageSearch.execute(
+                args = args("fresh-test-character", fresh = true, pixivQuery = "fresh-test-character"),
+                pixivEnabled = true,
+                pixivSearch = fakeSearch,
+                commonsSearch = { _, _ -> emptyList() },
+                webSearch = null,
+            )
+        }
+        assertEquals("fresh=true 每次都从第 1 页开始", listOf(1, 1), calls)
     }
 }

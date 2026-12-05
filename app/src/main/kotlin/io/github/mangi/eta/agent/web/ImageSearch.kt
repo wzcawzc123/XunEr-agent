@@ -83,6 +83,28 @@ internal object ImageSearch {
     /** 翻页状态闲置多久后自动作废：久不搜索时重新从头给，避免永远只剩「没有更多」。 */
     private const val PAGING_TTL_MS = 30L * 60 * 1000
 
+    /** 搜索词分词：空白与标点都当分隔符（中英日混排时够用）。 */
+    private val SPLIT_WORDS = Regex("[\\s\\p{Punct}]+")
+
+    /**
+     * 翻页状态的分组键。
+     *
+     * 优先用显式的 Pixiv 标签（`pixiv_query`，那才是真正的检索标签）；没有时取搜索词的
+     * 前两个词，丢掉后面的修饰语。
+     *
+     * 真机案例：同一角色的三次搜索分别是
+     * 「格尔黛 Gordia 鸣潮 Wuthering Waves」→「格尔黛 Gordia 鸣潮」→「格尔黛 ゴルディア 鳴潮」。
+     * 用完整字符串做 key 会让后两次都重置到第 1 页，端回同一批 12 张（用户实测反馈）。
+     */
+    internal fun pagingKeyOf(preferred: String?, query: String): String {
+        preferred?.takeIf(String::isNotBlank)?.let { return it.trim().lowercase() }
+        return query.trim().lowercase()
+            .split(SPLIT_WORDS)
+            .filter(String::isNotBlank)
+            .take(2)
+            .joinToString(" ")
+    }
+
     /** 翻页状态条目上限：超过时按 TTL 清一次，避免随关键词数无限增长。 */
     private const val MAX_PAGING_ENTRIES = 16
 
@@ -169,7 +191,9 @@ internal object ImageSearch {
             val preferred = args.optString("pixiv_query").trim().takeIf { validQuery(it, PixivSearch.MAX_QUERY_LENGTH) }
             // 翻页状态：同一关键词第二次搜索自动往后翻，并跳过已发过的作品。
             val fresh = args.optBoolean("fresh", false)
-            val pagingKey = "pixiv|${preferred.orEmpty()}|${query.take(PixivSearch.MAX_QUERY_LENGTH)}"
+            // 翻页状态的 key 用「核心标签」而不是完整搜索串：模型微调搜索词（补英文、
+            // 换日文、调语序）不该让翻页进度归零，否则每次重搜都从第 1 页起、端回同一批。
+            val pagingKey = "pixiv|" + pagingKeyOf(preferred, query)
             val paging = synchronized(pixivPagingStates) {
                 val now = System.currentTimeMillis()
                 // 顺手清理过期条目：pixivPagingStates 只增不减会随关键词数无限增长。
