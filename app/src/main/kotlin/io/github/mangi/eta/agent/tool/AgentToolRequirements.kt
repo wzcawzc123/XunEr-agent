@@ -50,7 +50,7 @@ internal object AgentToolRequirements {
             RootRequirement.PARTIAL,
             "press_key", "network_info", "get_setting", "recent_notifications",
             "search_personal_orders", "terminal", "terminal_job", "terminal_daemon", "read_file",
-            "write_file", "list_directory", "read_image", "edit_file", "stat_file", "glob_files", "grep_files",
+            "write_file", "list_directory", "read_image", "read_images", "edit_file", "stat_file", "glob_files", "grep_files",
         )
         register(
             RootRequirement.REQUIRED,
@@ -149,6 +149,8 @@ internal object AgentToolRequirements {
         }
         when (function.getString("name")) {
             "read_image" -> properties?.getJSONObject("path")?.put("description",
+                "当前应用有权读取的绝对图片路径、file URI 或已授权的 content URI。")
+            "read_images" -> properties?.getJSONObject("paths")?.optJSONObject("items")?.put("description",
                 "当前应用有权读取的绝对图片路径、file URI 或已授权的 content URI。")
             "press_key" -> properties?.getJSONObject("button")?.let { button ->
                 val values = button.getJSONArray("enum")

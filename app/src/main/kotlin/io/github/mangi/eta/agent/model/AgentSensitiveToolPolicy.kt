@@ -42,6 +42,7 @@ internal object AgentSensitiveToolPolicy {
         "search_qq_chat_images",
         "search_wechat_chat_images",
         "read_image",
+        "read_images",
         "set_setting",
         "get_clipboard",
         "get_current_context",

@@ -64,16 +64,15 @@ class AgentWorkStepsTest {
         val steps = listOf(
             tool("r1", "read_image"),
             tool("r2", "read_image"),
+            tool("b1", "read_images"),
+            tool("b2", "read_images"),
             tool("s1", "image_search"),
             tool("t1", "read_file"),
         ).toWorkSteps()
 
-        // read_image / image_search 各自单独成条，read_file 正常成组不受影响。
-        assertEquals(4, steps.size)
-        assertTrue(steps[0] is AgentWorkStep.Single)
-        assertTrue(steps[1] is AgentWorkStep.Single)
-        assertTrue(steps[2] is AgentWorkStep.Single)
-        assertTrue(steps[3] is AgentWorkStep.Single)
+        // read_image / read_images / image_search 各自单独成条，read_file 正常成组不受影响。
+        assertEquals(6, steps.size)
+        assertTrue(steps.all { it is AgentWorkStep.Single })
     }
 
     @Test

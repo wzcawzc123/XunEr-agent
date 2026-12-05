@@ -59,8 +59,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 标题 + 右侧尺寸元信息）→ 内容区（图片内缩留白 + squircle 细描边收边）→ 底部操作行
  * （保存 / 分享按钮下移，不压图）。
  *
- * 布局按图片数量自适应：单图铺一张；多图用 [ChatLocalImageDeck] 叠压成牌堆，与搜图卡片
- * 视觉统一。点开进 [ChatImagePreviewer] 相册式左右滑。
+ * 布局统一走 [ChatLocalImageDeck] 牌堆框：单图与多图的取景框/比例/描边/标题栏/操作行完全一致，
+ * pageCount=1 时 deck 自动隐藏翻页器（与搜图卡片单结果同款行为），翻页交互只在 N>1 出现。
  */
 @Composable
 internal fun ImageMessageCard(
@@ -76,7 +76,7 @@ internal fun ImageMessageCard(
     val haptics = LocalHapticFeedback.current
     val paths = remember(items) { items.map { it.filePath } }
     val messageId = message.id
-    // 多图 deck 当前落点页：保存/分享必须作用于用户正看的那张，而不是固定第 1 张。
+    // deck 当前落点页（单图恒为第 0 页）：保存/分享必须作用于用户正看的那张，而不是固定第 1 张。
     var deckPage by remember(messageId) { mutableIntStateOf(0) }
     // 组合期取资源串（lint：LocalContext.getString 不感知配置变更）。
     val savedText = stringResource(R.string.ui_misc_image_saved_gallery)
@@ -113,40 +113,30 @@ internal fun ImageMessageCard(
         ) {
             ImageCardHeader(items = items)
             Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-                if (items.size == 1) {
+                // 单图与多图统一走牌堆框（5.11.0 视觉统一）：pageCount=1 时 deck 自动隐藏翻页器，
+                // 滑动只翻页（onSelected 仅记录落点），点卡片才进预览器。
+                // 注意：deck 的 tile modifier 已含尺寸约束（width/height），
+                // ImageDisplayTile 不能再 fillMaxWidth 覆盖，fillRatio=1f 由 deck 控宽。
+                ChatLocalImageDeck(
+                    groupId = messageId,
+                    pageCount = items.size,
+                    showPager = true,
+                    onSelected = { deckPage = it },
+                ) { page, _, tileModifier ->
                     ImageDisplayTile(
-                        path = items[0].filePath,
-                        width = items[0].width,
-                        height = items[0].height,
+                        path = items[page].filePath,
+                        width = items[page].width,
+                        height = items[page].height,
                         onClick = {
-                            imagePreviewer?.open(images = paths, initialIndex = 0, groupKey = messageId)
+                            imagePreviewer?.open(
+                                images = paths,
+                                initialIndex = page,
+                                groupKey = messageId,
+                            )
                         },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        fillRatio = 1f,
+                        modifier = tileModifier,
                     )
-                } else {
-                    // 多图：与搜图卡片一致的牌堆叠压，点任意一张进相册式左右滑。
-                    // 滑动只翻页（onSelected 仅记录落点），点卡片才进预览器。
-                    ChatLocalImageDeck(
-                        groupId = messageId,
-                        pageCount = items.size,
-                        showPager = true,
-                        onSelected = { deckPage = it },
-                    ) { page, _, tileModifier ->
-                        ImageDisplayTile(
-                            path = items[page].filePath,
-                            width = items[page].width,
-                            height = items[page].height,
-                            onClick = {
-                                imagePreviewer?.open(
-                                    images = paths,
-                                    initialIndex = page,
-                                    groupKey = messageId,
-                                )
-                            },
-                            fillRatio = 1f,   // deck 已按 tileFraction 控制宽度，这里填满 tile
-                            modifier = tileModifier,
-                        )
-                    }
                 }
             }
             ImageCardActions(
@@ -290,8 +280,8 @@ private fun ImageDisplayTile(
     val shape = RoundedCornerShape(14.dp)
 
     Box(
-        // 完全尊重外部 modifier：deck 模式下 tile modifier 已含尺寸约束（width/height），
-        // 这里不能再 fillMaxWidth 覆盖；单图模式由调用方传 fillMaxWidth。
+        // 完全尊重外部 modifier：deck 的 tile modifier 已含尺寸约束（width/height），
+        // 这里不能再 fillMaxWidth 覆盖（fillRatio=1f 由 deck 控宽）。
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {

@@ -71,14 +71,14 @@ private val UNGROUPED_TOOLS = setOf("browser_use")
  * 不能对每条命令都跑——先做廉价子串预筛，命中 `images` 键才真正解码。
  */
 internal fun ToolActivityMessageUi.isImageDisplayTool(): Boolean =
-    toolName == IMAGE_DISPLAY_TOOL_NAME ||
+    toolName in IMAGE_DISPLAY_TOOL_NAMES ||
         ImageSearch.isTool(toolName) ||
         (
             command?.contains(IMAGE_PAYLOAD_HINT) == true &&
                 ImageDisplayPayload.decode(command)?.images?.isNullOrEmpty() == false
         )
 
-private const val IMAGE_DISPLAY_TOOL_NAME = "read_image"
+private val IMAGE_DISPLAY_TOOL_NAMES = setOf("read_image", "read_images")
 private const val IMAGE_PAYLOAD_HINT = "\"images\""
 
 /** 折叠后的工作过程摘要所需计数。 */

@@ -39,5 +39,45 @@ internal object AgentFileVisionToolCatalog {
                     .put("required", JSONArray(listOf("path"))),
             ),
         )
+        tools.put(
+            AgentToolSchema.function(
+                name = "read_images",
+                description = "一次读取多张图片作为视觉输入，按 paths 顺序全部交给模型。" +
+                    "同一轮最多调用 2 次本工具（即最多 12 张）。" +
+                    "show_to_user=true 时多张图会在对话里合成一个可翻页的牌堆卡片；调试、比对、中间检查等默认不展示。" +
+                    "部分图片读取失败时其余照常返回，失败原因在结果里逐张注明。",
+                parameters = JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties",
+                        JSONObject()
+                            .put(
+                                "paths",
+                                JSONObject()
+                                    .put("type", "array")
+                                    .put("maxItems", 6)
+                                    .put(
+                                        "items",
+                                        JSONObject()
+                                            .put("type", "string")
+                                            .put("maxLength", 1_024)
+                                            .put("description", "任意绝对图片路径、file URI 或系统相册 content URI；本机路径由 Root 读取"),
+                                    )
+                                    .put("description", "要读取的图片路径列表（1~6 项，顺序即返回顺序）"),
+                            )
+                            .put(
+                                "show_to_user",
+                                JSONObject()
+                                    .put("type", "boolean")
+                                    .put(
+                                        "description",
+                                        "是否在对话中向用户展示这些图（默认 false 不展示；" +
+                                            "仅最终结果图或用户要看的图才置 true，多张图合成一个可翻页的牌堆卡片）",
+                                    ),
+                            ),
+                    )
+                    .put("required", JSONArray(listOf("paths"))),
+            ),
+        )
     }
 }
