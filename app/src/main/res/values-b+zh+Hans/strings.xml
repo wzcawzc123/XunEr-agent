@@ -60,6 +60,7 @@
   <string name="action_more">更多选项</string>
   <string name="action_open_terminal">打开终端</string>
   <string name="action_open_browser">打开浏览器</string>
+  <string name="action_open_source">打开原页</string>
   <string name="route_tools">工具能力</string>
   <string name="route_permissions">权限</string>
   <string name="route_system_enhancements">系统增强</string>

@@ -76,6 +76,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -108,6 +109,7 @@ internal class ChatImagePreviewer {
         sourceBoundsProvider: ((Int) -> Rect?)? = null,
         sourceCornerRadius: Dp = 16.dp,
         onEditImage: ((String) -> Unit)? = null,
+        pageLinks: List<String?> = emptyList(),
     ) {
         if (images.isEmpty()) return
         val safeIndex = initialIndex.coerceIn(0, images.lastIndex)
@@ -121,6 +123,7 @@ internal class ChatImagePreviewer {
             sourceBoundsProvider = sourceBoundsProvider,
             sourceCornerRadius = sourceCornerRadius,
             onEditImage = onEditImage,
+            pageLinks = pageLinks.toList(),
         )
         targetOpen = true
     }
@@ -156,7 +159,12 @@ internal class ChatImagePreviewRequest(
     val sourceBoundsProvider: ((Int) -> Rect?)?,
     val sourceCornerRadius: Dp,
     val onEditImage: ((String) -> Unit)? = null,
-)
+    /** 每张图对应的原页链接；缺省空 = 全部不显示「打开原页」，老调用零影响。 */
+    val pageLinks: List<String?> = emptyList(),
+) {
+    /** 当前页对应的原页链接；越界、null 或空白返回 null（按钮不显示）。 */
+    fun pageLinkAt(page: Int): String? = pageLinks.getOrNull(page)?.takeIf(String::isNotBlank)
+}
 
 internal val LocalChatImagePreviewer = compositionLocalOf<ChatImagePreviewer?> { null }
 
@@ -412,6 +420,19 @@ private fun ChatImageViewerOverlay(
                         }
                     },
                 )
+                // 「打开原页」：每张图各自对应链接，翻到哪页取哪页；缺省空则不显示。
+                request.pageLinkAt(previewer.activePage)?.let { pageLink ->
+                    val uriHandler = LocalUriHandler.current
+                    ViewerActionPill(
+                        icon = MiuixIcons.Symbol.Forward,
+                        label = stringResource(R.string.action_open_source),
+                        onClick = {
+                            // 先关大图再跳链接，避免链接页盖在全屏查看器的关闭动画上。
+                            previewer.dismiss()
+                            runCatching { uriHandler.openUri(pageLink) }
+                        },
+                    )
+                }
                 request.onEditImage?.let { onEdit ->
                     ViewerActionPill(
                         icon = MiuixIcons.Symbol.AiWriting,

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
@@ -36,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -63,10 +65,12 @@ import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.agent.web.PixivSearch
 import io.github.mangi.eta.agent.web.ImageSearchResult
 import io.github.mangi.eta.agent.web.ImageSearchWork
+import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import android.icu.text.CompactDecimalFormat
 import java.util.Locale
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -233,6 +237,30 @@ private fun SearchWorks(messageId: String, works: List<ImageSearchWork>) {
             runCatching { uriHandler.openUri(work.artworkUrl) }
         }
     }
+    // 双入口：点图 → 应用内大图（远程图落本地后进查看器，失败退回跳原页，保证不点空）；
+    // 标题/「↗」→ 直跳原页（openWork 原逻辑保留不动）。
+    val imagePreviewer = LocalChatImagePreviewer.current
+    val previewScope = rememberCoroutineScope()
+    val openPreview: (ImageSearchWork) -> Unit = { work ->
+        val previewer = imagePreviewer
+        if (previewer == null) {
+            openWork(work)
+        } else {
+            previewScope.launch {
+                val local = RemoteImageStore.ensureLocalFile(work.thumbnail)
+                if (local != null) {
+                    previewer.open(
+                        images = listOf(local),
+                        initialIndex = 0,
+                        groupKey = "$messageId:${work.id}",
+                        pageLinks = listOf(work.artworkUrl),
+                    )
+                } else {
+                    runCatching { uriHandler.openUri(work.artworkUrl) }
+                }
+            }
+        }
+    }
     if (expanded) {
         Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             works.subList(start, end).chunked(2).forEachIndexed { rowIndex, pair ->
@@ -244,7 +272,8 @@ private fun SearchWorks(messageId: String, works: List<ImageSearchWork>) {
                                 .aspectRatio(artworkRatios[start + rowIndex * 2 + index]),
                             front = true,
                             onImageLoaded = { rememberRatio(work, it) },
-                            onClick = { openWork(work) },
+                            onClick = { openPreview(work) },
+                            onSourceClick = { openWork(work) },
                         )
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -270,7 +299,8 @@ private fun SearchWorks(messageId: String, works: List<ImageSearchWork>) {
                 work, tile, front = true, showLikes = page == dragState.settledPage, captionAlpha = captionAlpha,
                 contentScale = if (active) ContentScale.Fit else ContentScale.Crop,
                 onImageLoaded = { rememberRatio(work, it) },
-                onClick = if (active) ({ openWork(work) }) else null,
+                onClick = if (active) ({ openPreview(work) }) else null,
+                onSourceClick = if (active) ({ openWork(work) }) else null,
             )
         }
     }
@@ -312,6 +342,7 @@ private fun PixivArtwork(
     contentScale: ContentScale = ContentScale.Fit,
     onImageLoaded: (ImageBitmap) -> Unit,
     onClick: (() -> Unit)? = null,
+    onSourceClick: (() -> Unit)? = null,
 ) {
     var image by remember(work.thumbnail) { mutableStateOf(ChatRemoteImageLoader.cachedSearchThumbnail(work)) }
     var likes by remember(work.id) { mutableStateOf<Int?>(null) }
@@ -339,8 +370,17 @@ private fun PixivArtwork(
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer { alpha = captionAlpha() }
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
                 .padding(start = 10.dp, end = 10.dp, top = 29.dp, bottom = 9.dp)) {
-                Text(work.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // 标题/「↗」= 直跳原页入口（点图开大图后此入口保留不动）。
+                Row(Modifier.fillMaxWidth()
+                    .then(if (onSourceClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onSourceClick)),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(work.title, Modifier.weight(1f), color = Color.White, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (onSourceClick != null) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, null,
+                            Modifier.padding(start = 3.dp).size(11.dp), tint = Color.White.copy(alpha = 0.85f))
+                    }
+                }
                 val count = remember(likes) {
                     likes?.let {
                         val formatter = CompactDecimalFormat.getInstance(Locale.getDefault(), CompactDecimalFormat.CompactStyle.SHORT)

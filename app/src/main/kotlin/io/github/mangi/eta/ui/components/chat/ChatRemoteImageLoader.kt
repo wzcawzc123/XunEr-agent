@@ -93,25 +93,34 @@ internal object ChatRemoteImageLoader {
 
     suspend fun publicThumbnail(rawUrl: String): ImageBitmap? {
         val url = publicUrl(rawUrl) ?: return null
-        return preview(url.toString()) {
-            var target = url
-            repeat(4) {
-                // 只拒绝远程代理：远程代理把目标解析挪到代理侧、绕过本地公网 DNS 过滤。
-                // 本地回环代理（Clash 等 127.0.0.1 模式）放行——取图始终走 directPublicClient
-                // （Proxy.NO_PROXY + 公网地址过滤），代理不参与请求，SSRF 防护不变；
-                // 否则 Clash 下发系统代理时所有非 Pixiv 缩略图会被本检查一票否决（5.10.1）。
-                if (client.proxySelector.select(target.toUri()).any { !isAcceptablePreviewProxy(it) }) {
-                    return@preview null
-                }
-                val result = fetchResult(target, 2 * 1024 * 1024, directPublicClient, imageOnly = true)
-                result?.bytes?.let { return@preview it }
-                val redirected = result?.redirect?.let(target::resolve)?.let { publicUrl(it.toString()) }
-                    ?: return@preview null
-                if (redirected == target) return@preview null
-                target = redirected
+        return preview(url.toString()) { fetchPreviewBytes(rawUrl, 2 * 1024 * 1024) }
+    }
+
+    /**
+     * 预览/落盘共用的取字节链路：publicUrl 准入 → 代理准入 → directPublicClient（Proxy.NO_PROXY
+     * + 公网 DNS 过滤）→ UA 无条件 / Referer 按 host → 最多 4 次重定向跟随。返回 null = 放弃。
+     * [RemoteImageStore] 落盘复用此入口，不另写网络层。
+     */
+    internal suspend fun fetchPreviewBytes(rawUrl: String, maxBytes: Int): ByteArray? {
+        val url = publicUrl(rawUrl) ?: return null
+        var target = url
+        repeat(4) {
+            // 只拒绝远程代理：远程代理把目标解析挪到代理侧、绕过本地公网 DNS 过滤。
+            // 本地回环代理（Clash 等 127.0.0.1 模式）放行——取图始终走 directPublicClient
+            // （Proxy.NO_PROXY + 公网地址过滤），代理不参与请求，SSRF 防护不变；
+            // 否则 Clash 下发系统代理时所有非 Pixiv 缩略图会被本检查一票否决（5.10.1）。
+            // 每一跳（含重定向目标）都做准入，避免重定向绕开检查。
+            if (client.proxySelector.select(target.toUri()).any { !isAcceptablePreviewProxy(it) }) {
+                return null
             }
-            null
+            val result = fetchResult(target, maxBytes, directPublicClient, imageOnly = true)
+            result?.bytes?.let { return it }
+            val redirected = result?.redirect?.let(target::resolve)?.let { publicUrl(it.toString()) }
+                ?: return null
+            if (redirected == target) return null
+            target = redirected
         }
+        return null
     }
 
     fun cachedSearchThumbnail(work: ImageSearchWork): ImageBitmap? =
