@@ -115,16 +115,21 @@ internal class AgentImageToolsReadImagesTest {
     }
 
     @Test
-    fun showToUserFalseReturnsImagesWithoutCommand() {
+    fun showToUserFalseStillRecordsPayloadButDoesNotCopyFiles() {
+        // 5.12.5：记录与展示解耦。false 也留负载（工具块能展开看到读了什么），
+        // 但**不复制文件**——缓存只花在用户要看的图上，调试图零占用。
         val first = writeJpeg(640, 480, "plain1")
         val second = writeJpeg(320, 240, "plain2")
         val args = pathsArray(first.absolutePath, second.absolutePath)
 
         val result = tools().readImages(args)
 
-        assertNull("show_to_user 默认 false 时不得发展示卡片", result.command)
-        assertEquals(2, result.images.size)
         assertFalse(JSONObject(result.content).getBoolean("show_to_user"))
+        val payload = ImageDisplayPayload.decode(result.command)
+        assertEquals("false 只表示不出卡片，记录仍然要有", false, payload?.card)
+        assertEquals(2, payload?.images?.size)
+        // 负载里记的是**源路径**，不是复制出来的副本。
+        assertEquals(listOf(first.absolutePath, second.absolutePath), payload?.images?.map { it.filePath })
     }
 
     @Test
@@ -233,8 +238,8 @@ internal class AgentImageToolsReadImagesTest {
     }
 
     @Test
-    fun singleReadImageBehaviorUnchangedByTheRefactor() {
-        // readOne 抽取后 read_image 的对外契约不动：单图、默认无 command、content 同构。
+    fun singleReadImageRecordsSourcePathWhenNotShown() {
+        // read_image 的对外契约：单图、content 同构；不传 show_to_user 时只留记录、不出卡片。
         val file = writeJpeg(640, 480, "single")
         val result = tools().readImage(JSONObject().put("path", file.absolutePath))
 
@@ -242,6 +247,23 @@ internal class AgentImageToolsReadImagesTest {
         assertTrue(content.getBoolean("ok"))
         assertEquals("read_image", content.getString("tool"))
         assertEquals(1, result.images.size)
-        assertNull(result.command)
+        val payload = ImageDisplayPayload.decode(result.command)
+        assertEquals(false, payload?.card)
+        assertEquals(file.absolutePath, payload?.images?.single()?.filePath)
+    }
+
+    @Test
+    fun showToUserTrueCopiesFileForCardRendering() {
+        // true 才复制：卡片要能渲染，必须有一份持久文件，路径指向缓存目录而不是源图。
+        val file = writeJpeg(640, 480, "shown")
+        val result = tools().readImage(
+            JSONObject().put("path", file.absolutePath).put("show_to_user", true),
+        )
+
+        val payload = ImageDisplayPayload.decode(result.command)
+        assertEquals(true, payload?.card)
+        val cachedPath = payload?.images?.single()?.filePath
+        assertTrue("true 应指向复制出来的缓存文件：$cachedPath", cachedPath != file.absolutePath)
+        assertTrue("缓存文件必须真的存在：$cachedPath", File(cachedPath!!).isFile)
     }
 }

@@ -369,8 +369,9 @@ internal fun ChatMessageItem(
                 searches = listOf(message),
                 modifier = modifier,
             )
-            // 工具读取的图片（read_image 等）：走图片展示卡片，可点开大图、可保存。
-            ImageDisplayPayload.decode(message.command)?.images?.isNotEmpty() == true -> ImageMessageCard(
+            // 工具读取的图片（read_image 等）：只有模型判定「这张要给人看」（card=true）
+            // 才走图片卡片；card=false 的图作为普通工具行，在工作过程里显示记录。
+            message.imageDisplayPayload()?.card == true -> ImageMessageCard(
                 message = message,
                 imagePreviewer = LocalChatImagePreviewer.current,
                 modifier = modifier,

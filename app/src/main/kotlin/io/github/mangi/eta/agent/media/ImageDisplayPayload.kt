@@ -21,6 +21,16 @@ internal data class ImageDisplayPayload(
     val source: String = "",
     val images: List<Item> = emptyList(),
     val errorMessage: String? = null,
+    /**
+     * 是否外露成对话里的图片卡片。
+     *
+     * 记录与展示是两件事：每次读图都留一条负载（工具块里能展开看到读了什么），
+     * 但只有模型判断「这张图要给人看」时才置 true 出卡片。
+     *
+     * 默认 true 且不能改：本字段加入之前的负载全部由 show_to_user=true 生成，
+     * 它们本来就该显示成卡片。
+     */
+    val card: Boolean = true,
 ) {
     @Immutable
     @Serializable
