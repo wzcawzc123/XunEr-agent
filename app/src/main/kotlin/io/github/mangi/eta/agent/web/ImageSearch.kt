@@ -340,7 +340,9 @@ internal object ImageSearch {
             // 候选标签：显式给的优先，否则从 query 推导（去括号的裸词作为第二候选）。
             val tags = (if (booruQuery != null) listOf(booruQuery) else emptyList()) +
                 SafebooruSearch.candidateTags(booruQuery ?: query)
-            val booruKey = "booru|" + pagingKeyOf(booruQuery, query)
+            // 翻页 key 只认 query：模型有时传 booru_query、有时不传，
+            // 若把 booru_query 绑进 key，参数一变就重置进度，第二次搜索会端回同一批。
+            val booruKey = "booru|" + pagingKeyOf(null, query)
             val booruState = synchronized(commonsPagingStates) {
                 val now = System.currentTimeMillis()
                 val existing = booruPagingStates[booruKey]
@@ -370,7 +372,8 @@ internal object ImageSearch {
             }
             val extra = rawBooru.filterNot { it.id in booruState.seenIds }
             booruState.seenIds += rawBooru.map { it.id }
-            if (rawBooru.isNotEmpty()) booruState.nextOffset += remaining
+            // pid 是页码，所以每次只 +1（不是 +条数）。
+            if (rawBooru.isNotEmpty()) booruState.nextOffset += 1
             booruStatus = when {
                 booruFailed && extra.isEmpty() -> "failed"
                 extra.isEmpty() -> "empty"

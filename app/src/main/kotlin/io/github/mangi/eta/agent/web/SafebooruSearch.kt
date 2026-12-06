@@ -29,6 +29,9 @@ internal object SafebooruSearch {
     /** 单次最多取多少个帖子；与 Pixiv 的 MAX_WORKS 对齐。 */
     const val MAX_POSTS = 24
 
+    /** 每页固定条数：pid 的步长必须与它一致，否则 limit 一变页码就与条目位置错位。 */
+    private const val PAGE_SIZE = 24
+
     /** 直接把用户输入转成候选英文标签：保留字母数字下划线与括号，其余分隔符转下划线。 */
     internal fun candidateTags(raw: String): List<String> {
         val normalized = raw.trim().lowercase()
@@ -53,6 +56,11 @@ internal object SafebooruSearch {
      *
      * @param page 从 0 开始，对应 API 的 `pid`
      */
+    /**
+     * 搜索一页。**pid 是页码不是条目偏移**（实测 pid=0/21/24 分别返回首页/末页 13 条/空），
+     * 所以请求永远按固定 [PAGE_SIZE] 条走，再按需要截断——否则 limit 一旦变小，
+     * 页码与条目位置就错位，翻页会重复返回同一批。
+     */
     fun search(
         transport: WebHttpTransport,
         tag: String,
@@ -64,7 +72,7 @@ internal object SafebooruSearch {
             .addQueryParameter("page", "dapi")
             .addQueryParameter("s", "post")
             .addQueryParameter("q", "index")
-            .addQueryParameter("limit", limit.coerceIn(1, MAX_POSTS).toString())
+            .addQueryParameter("limit", PAGE_SIZE.toString())
             .addQueryParameter("pid", page.coerceAtLeast(0).toString())
             .addQueryParameter("json", "1")
             .addQueryParameter("tags", tag)
