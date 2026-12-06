@@ -148,6 +148,9 @@ internal fun ImageSearchCard(id: String, searches: List<ToolActivityMessageUi>, 
                     "pixiv_disabled" -> R.string.image_search_pixiv_disabled
                     "pixiv_failed" -> R.string.pixiv_search_failed
                     "pixiv_empty" -> R.string.pixiv_search_empty
+                    // 「翻页到底」不是失败：这个词的结果已经全给过了。
+                    // 以前没有这个分支，会落到 else 显示成「搜图失败」。
+                    "pixiv_exhausted" -> R.string.pixiv_search_exhausted
                     "links" -> R.string.image_search_source_links
                     "web_empty" -> R.string.image_search_empty
                     else -> if (results.isNotEmpty()) R.string.image_search_empty else R.string.image_search_failed
