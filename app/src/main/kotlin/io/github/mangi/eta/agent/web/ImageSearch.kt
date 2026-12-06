@@ -24,6 +24,8 @@ internal data class ImageSearchResult(
     val links: List<ImageSearchLink> = emptyList(),
     /** Safebooru 兜底状态：not_requested / ok / empty / failed。 */
     val booruStatus: String? = null,
+    /** Danbooru 状态：ok / empty / failed / unavailable。 */
+    val danbooruStatus: String? = null,
     val notice: String? = null,
     val otherSourcesUrl: String? = null,
 ) {
@@ -169,6 +171,9 @@ internal object ImageSearch {
         webSearch = webSearch,
         requestText = requestText,
         booruSearch = { tag, limit, page -> SafebooruSearch.search(transport, tag, limit, page) },
+        danbooruSearch = { tag, limit, page, rating ->
+            DanbooruSearch.search(transport, tag, limit, page, rating)
+        },
     )
 
     internal fun execute(
@@ -180,6 +185,8 @@ internal object ImageSearch {
         requestText: String? = null,
         /** Safebooru 数据源（标签, 数量, 页码）。默认 null = 该源不可用，兜底逻辑自动跳过。 */
         booruSearch: ((String, Int, Int) -> List<ImageSearchWork>)? = null,
+        /** Danbooru 数据源（标签, 数量, 页码, 分级）。只在 source=danbooru 时使用。 */
+        danbooruSearch: ((String, Int, Int, DanbooruSearch.Rating) -> List<ImageSearchWork>)? = null,
     ): AgentModelClient.ToolResult {
         val raw = args.optString("query").trim()
         val source = args.optString("source", "auto")
@@ -199,16 +206,19 @@ internal object ImageSearch {
         val explicitlyRequested = namedPixiv && !excluded
         val secondarySourceAllowed = pixivPreferred.containsMatchIn(request)
         val onlyPixiv = explicitlyRequested && !secondarySourceAllowed
-        // source=booru 是「只查 Safebooru」，不参与 Pixiv 的类别判断。
+        // source=booru / danbooru 都是「只查该源」，不参与 Pixiv 的类别判断。
         val onlyBooru = source == SafebooruSearch.TOOL_SOURCE
-        val categoryMatch = source != "web" && !onlyBooru && otherSite == null &&
+        val onlyDanbooru = source == DanbooruSearch.TOOL_SOURCE
+        // 分级默认 general：R-18 必须显式要求，不能被默认搜出来。
+        val danbooruRating = DanbooruSearch.Rating.parse(args.optString("rating"))
+        val categoryMatch = source != "web" && !onlyBooru && !onlyDanbooru && otherSite == null &&
             !factualImage.containsMatchIn(request) &&
             (PixivSearch.mentionsKnownCharacter(request) || pixivCategory.containsMatchIn(request) ||
                 args.optString("subject_type") == "acg_character")
-        val preferPixiv = !onlyBooru && !excluded && (explicitlyRequested || categoryMatch)
+        val preferPixiv = !onlyBooru && !onlyDanbooru && !excluded && (explicitlyRequested || categoryMatch)
         val initial = ImageSearchResult(query.take(MAX_QUERY_LENGTH))
         if (!validQuery(query, MAX_QUERY_LENGTH) || limit !in 1..24 ||
-            source !in setOf("auto", "pixiv", "booru", "web")
+            source !in setOf("auto", "pixiv", "booru", "danbooru", "web")
         ) {
             return response(initial.copy(notice = "invalid"), ok = false)
         }
@@ -311,7 +321,7 @@ internal object ImageSearch {
                 existing
             }
         }
-        val rawWeb = if (otherSite != null || onlyBooru) emptyList() else try {
+        val rawWeb = if (otherSite != null || onlyBooru || onlyDanbooru) emptyList() else try {
             commonsSearch(commonsQuery, remaining, commonsState.nextOffset)
         } catch (failure: WebRequestException) {
             if (failure.code == "WEB_CANCELLED") throw failure
@@ -384,8 +394,57 @@ internal object ImageSearch {
                 works = (works + extra).distinctBy(ImageSearchWork::artworkUrl).take(limit)
             }
         }
+        // ── Danbooru（只在明确指定 source=danbooru 时使用）───────────────
+        // 不进 auto：它默认带 R-18 能力，不能因为「图不够」就自动拉露骨内容进来。
+        var danbooruStatus: String? = null
+        if (onlyDanbooru) {
+            if (danbooruSearch == null) {
+                danbooruStatus = "unavailable"
+            } else {
+                val danbooruQuery = args.optString("booru_query").trim()
+                    .takeIf { validQuery(it, MAX_QUERY_LENGTH) } ?: query
+                val danbooruKey = "danbooru|" + pagingKeyOf(null, query)
+                val danbooruState = synchronized(commonsPagingStates) {
+                    val now = System.currentTimeMillis()
+                    val existing = booruPagingStates[danbooruKey]
+                    if (fresh || existing == null || now - existing.touchedAt > PAGING_TTL_MS) {
+                        CommonsPagingState(touchedAt = now).also { booruPagingStates[danbooruKey] = it }
+                    } else {
+                        existing.touchedAt = now
+                        existing
+                    }
+                }
+                // Danbooru 的 page 从 1 开始（与 Safebooru 的 pid 从 0 不同）。
+                val danbooruPage = danbooruState.nextOffset + 1
+                var rawDanbooru = emptyList<ImageSearchWork>()
+                var danbooruFailed = false
+                try {
+                    rawDanbooru = danbooruSearch(danbooruQuery, limit, danbooruPage, danbooruRating)
+                } catch (failure: WebRequestException) {
+                    if (failure.code == "WEB_CANCELLED") throw failure
+                    danbooruFailed = true
+                } catch (_: JSONException) {
+                    danbooruFailed = true
+                }
+                val extra = rawDanbooru.filterNot { it.id in danbooruState.seenIds }
+                danbooruState.seenIds += rawDanbooru.map { it.id }
+                if (rawDanbooru.isNotEmpty()) danbooruState.nextOffset += 1
+                danbooruStatus = when {
+                    danbooruFailed && extra.isEmpty() -> "failed"
+                    extra.isEmpty() -> "empty"
+                    else -> "ok"
+                }
+                if (extra.isNotEmpty()) {
+                    works = (works + extra).distinctBy(ImageSearchWork::artworkUrl).take(limit)
+                }
+            }
+        }
+
         if (works.isNotEmpty()) {
-            return respond(initial.copy(works = works, booruStatus = booruStatus), ok = true)
+            return respond(
+                initial.copy(works = works, booruStatus = booruStatus, danbooruStatus = danbooruStatus),
+                ok = true,
+            )
         }
 
         val linkArgs = JSONObject().put("query", "$query -site:pixiv.net").put("max_results", minOf(limit, 5))
