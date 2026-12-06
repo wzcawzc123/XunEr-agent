@@ -89,10 +89,10 @@ internal object SafebooruSearch {
         val body = response.bytes.toString(Charsets.UTF_8).trim()
         // 无结果时服务端返回空串（不是 `[]`），按空列表处理而不是报错。
         if (body.isEmpty() || body == "[]") return emptyList()
-        return parse(JSONArray(body), limit)
+        return parse(JSONArray(body), limit, tag)
     }
 
-    private fun parse(array: JSONArray, limit: Int): List<ImageSearchWork> = buildList {
+    private fun parse(array: JSONArray, limit: Int, searchTag: String): List<ImageSearchWork> = buildList {
         for (index in 0 until array.length()) {
             if (size >= limit) break
             val post = array.optJSONObject(index) ?: continue
@@ -105,8 +105,9 @@ internal object SafebooruSearch {
             add(
                 ImageSearchWork(
                     id = "safebooru:$id",
-                    // 标题取标签里最有信息量的一段；Safebooru 不提供作品名。
-                    title = titleFromTags(tags, id),                    artist = artistFromTags(tags),
+                    // 标题优先锚定本次搜索词；Safebooru 本身没有作品名字段。
+                    title = titleFromTags(tags, id, searchTag),
+                    artist = artistFromTags(tags),
                     thumbnail = previewUrl,
                     pages = 1,
                     width = post.optInt("width"),
@@ -119,19 +120,52 @@ internal object SafebooruSearch {
         }
     }
 
-    /** 标题：优先取角色/作品标签，否则用 id。标题只用于卡片显示。 */
-    private fun titleFromTags(tags: String, id: String): String {
+    /**
+     * 标题：**锚定本次搜索词**，因为它一定与用户想看的东西相关。
+     *
+     * Safebooru 没有作品名字段，tags 是一长串扁平标签（`highres`、`1girl`、画师名、
+     * 别的角色名混在一起）。以前取「第一个带括号的标签」，结果标题经常变成
+     * `highres` 或完全不相干的角色名，看起来像搜错了。
+     *
+     * 三级兜底：
+     *   1. tags 里含本次搜索词的标签（锚点，最相关）
+     *   2. 第一个「X_(Y)」形式且 X 不是噪音词的标签
+     *   3. `Safebooru #id`
+     */
+    internal fun titleFromTags(tags: String, id: String, searchTag: String): String {
         val parts = tags.split(' ').filter { it.isNotBlank() }
-        val character = parts.firstOrNull { it.contains("_(series)") || it.contains("_(cosplay)") }
-            ?: parts.firstOrNull { it.contains('(') }
-        return (character ?: parts.firstOrNull() ?: "safebooru #$id").replace('_', ' ')
+        val anchorWord = searchTag.lowercase().substringBefore('(').trim('_')
+        val anchor = if (anchorWord.isEmpty()) {
+            null
+        } else {
+            parts.firstOrNull { it.lowercase().contains(anchorWord) }
+        }
+        val character = parts.firstOrNull { part ->
+            part.contains('(') &&
+                !part.startsWith("artist:") &&
+                part.substringBefore('(').trim('_') !in NOISE_TAGS
+        }
+        return (anchor ?: character)?.replace('_', ' ') ?: "Safebooru #$id"
     }
 
-    /** 作者：Safebooru 没有作者字段，标签里偶有 `artist:` 前缀的约定。 */
-    private fun artistFromTags(tags: String): String =
+    /**
+     * 作者：Safebooru 没有独立作者字段，标签里偶有 `artist:` 前缀约定。
+     * 取不到就返回空串——卡片侧已按 `isNotBlank` 判空并不显示这一栏，
+     * 比填一个 24 条全一样的假值诚实。
+     */
+    internal fun artistFromTags(tags: String): String =
         tags.split(' ')
             .firstOrNull { it.startsWith("artist:") }
             ?.removePrefix("artist:")
             ?.replace('_', ' ')
-            ?: "Safebooru"
+            .orEmpty()
+
+    /** 通用内容标签，作标题没有信息量。 */
+    private val NOISE_TAGS = setOf(
+        "highres", "lowres", "absurdres", "original", "commentary", "translated",
+        "cover", "cover_page", "sample", "watermark", "text", "english_text",
+        "japanese_text", "1girl", "1boy", "solo", "multiple_girls", "multiple_boys",
+        "simple_background", "official_art", "alternate_costume",
+    )
+
 }
