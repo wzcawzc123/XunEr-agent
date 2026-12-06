@@ -29,4 +29,9 @@
     <string name="pixiv_search_exhausted">All results for this keyword have been shown — try another keyword, or say "search again" to start over</string>
     <string name="image_search_other_sources">Search other sites</string>
     <string name="image_search_commons">Wikimedia Commons</string>
+    <string name="image_search_booru_failed">Safebooru is unreachable — this is a network error, not an empty tag</string>
+    <string name="image_search_booru_empty">Safebooru found nothing for this tag — try an English underscore tag (e.g. shorekeeper_(wuthering_waves))</string>
+    <string name="image_search_danbooru_failed">Danbooru is unreachable — this is a network error, not an empty tag</string>
+    <string name="image_search_danbooru_unavailable">Danbooru is unavailable in this build</string>
+    <string name="image_search_danbooru_empty">Danbooru found nothing for this tag — try an English underscore tag (e.g. shorekeeper_(wuthering_waves))</string>
 </resources>

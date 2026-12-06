@@ -172,7 +172,7 @@ internal object ImageSearch {
         requestText = requestText,
         booruSearch = { tag, limit, page -> SafebooruSearch.search(transport, tag, limit, page) },
         danbooruSearch = { tag, limit, page, rating ->
-            DanbooruSearch.search(transport, tag, limit, page, rating)
+            DanbooruSearch.search(transport, tag, limit, page, rating, args.optBoolean("variants", false))
         },
     )
 
@@ -460,15 +460,31 @@ internal object ImageSearch {
             ImageSearchLink(item?.optString("title").orEmpty().take(160).ifBlank { url.host }, url.toString())
         }.distinctBy(ImageSearchLink::url).take(5)
         val failed = links.isEmpty() && (commonsFailed || search?.optBoolean("ok", true) == false)
+        // 走到这里说明一个图源都没给出作品。必须以显式 notice 说明是哪个源出的问题，
+        // 否则「源连不上」和「这个标签没内容」在卡片与 content 里长得一模一样
+        // （上一版因此把 Danbooru 网络失败误判成「鸣潮没 tag」）。
+        val sourceFailure = when {
+            danbooruStatus == "failed" || danbooruStatus == "unavailable" -> "danbooru_" + danbooruStatus
+            danbooruStatus == "empty" -> "danbooru_empty"
+            booruStatus == "failed" -> "booru_failed"
+            booruStatus == "empty" -> "booru_empty"
+            else -> null
+        }
         return respond(initial.copy(
             links = links,
+            booruStatus = booruStatus,
+            danbooruStatus = danbooruStatus,
             notice = when {
+                // 图源故障优先于「给了链接」：链接照样渲染，但标题必须说清是连不上，
+                // 不能被「相关来源」盖住。
+                sourceFailure != null -> sourceFailure
                 links.isNotEmpty() -> "links"
                 failed -> "web_failed"
                 else -> "web_empty"
             },
+            // 保持原语义：这个兜底按钮一直给，不要因新增分支而收窄。
             otherSourcesUrl = otherSourcesUrl,
-        ), ok = !failed)
+        ), ok = !failed || sourceFailure != null)
     }
 
     private fun searchCommons(
@@ -544,16 +560,26 @@ internal object ImageSearch {
     private fun validQuery(query: String, maxLength: Int) =
         query.isNotBlank() && query.length <= maxLength && query.none(Char::isISOControl)
 
+    internal fun sourceLabel(id: String): String = when {
+        id.startsWith("safebooru:") -> "Safebooru"
+        id.startsWith("danbooru:") -> "Danbooru"
+        id.startsWith("commons:") -> "Wikimedia Commons"
+        else -> "Pixiv"
+    }
+
     private fun response(
         result: ImageSearchResult, ok: Boolean, pixivStatus: String = "not_requested", pixivError: String? = null,
     ) = AgentModelClient.ToolResult(
         content = JSONObject().put("ok", ok).put("query", result.query)
             .put("pixiv_status", pixivStatus).put("pixiv_error", pixivError)
+            // 图源状态必须对模型可见：只写进 command（卡片负载）等于模型永远看不到失败原因。
+            .put("booru_status", result.booruStatus ?: JSONObject.NULL)
+            .put("danbooru_status", result.danbooruStatus ?: JSONObject.NULL)
             .put("count", result.works.size)
             .put("works", JSONArray().apply {
                 result.works.forEach { item ->
                     put(JSONObject().put("title", item.title).put("artist", item.artist).put("url", item.artworkUrl)
-                        .put("source", if (item.isPixiv) "Pixiv" else "Wikimedia Commons"))
+                        .put("source", sourceLabel(item.id)))
                 }
             })
             .put("results", JSONArray().apply {

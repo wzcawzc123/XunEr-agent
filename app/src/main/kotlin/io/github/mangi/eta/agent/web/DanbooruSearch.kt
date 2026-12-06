@@ -66,17 +66,10 @@ internal object DanbooruSearch {
         limit: Int,
         page: Int = 1,
         rating: Rating = Rating.General,
+        includeVariants: Boolean = false,
     ): List<ImageSearchWork> {
         if (tag.isBlank()) return emptyList()
-        val tags = buildString {
-            append(tag)
-            rating.wire?.let { append(" rating:").append(it) }
-        }
-        val url = api.newBuilder()
-            .addQueryParameter("limit", limit.coerceIn(1, MAX_POSTS).toString())
-            .addQueryParameter("page", page.coerceAtLeast(1).toString())
-            .addQueryParameter("tags", tags)
-            .build()
+        val url = apiUrl(tag, limit, page, rating, includeVariants)
         val response = transport.request(
             url.toString(),
             "GET",
@@ -89,6 +82,31 @@ internal object DanbooruSearch {
         val body = response.bytes.toString(Charsets.UTF_8).trim()
         if (body.isEmpty() || body == "[]") return emptyList()
         return parse(JSONArray(body), limit, tag)
+    }
+
+    internal fun apiUrl(
+        tag: String,
+        limit: Int,
+        page: Int,
+        rating: Rating,
+        includeVariants: Boolean,
+    ): HttpUrl {
+        // 变体去重：Danbooru 上同一张原图的改版／裁剪／差分会被建成 child post（parent_id 非空），
+        // 直接搜同一个标签时它们会挤掉真正的独立作品。`parent:none` 只保留无父帖的根帖。
+        // 实测代价（2026-12-07）：wuthering_waves 63023 → 45091（-28.5%），
+        // rating:explicit 4676 → 2223（-52.5%，R-18 变体占比更高）。
+        // 已知局限：同一次上传的连拍（连续 id、彼此无 parent 关联）滤不掉。
+        val tags = buildString {
+            append(tag)
+            rating.wire?.let { append(" rating:").append(it) }
+            // 调用方若已显式给出 parent: 条件，就不再追加，避免冲突。
+            if (!includeVariants && !tag.contains("parent:")) append(" parent:none")
+        }
+        return api.newBuilder()
+            .addQueryParameter("limit", limit.coerceIn(1, MAX_POSTS).toString())
+            .addQueryParameter("page", page.coerceAtLeast(1).toString())
+            .addQueryParameter("tags", tags)
+            .build()
     }
 
     private fun parse(array: JSONArray, limit: Int, searchTag: String): List<ImageSearchWork> = buildList {

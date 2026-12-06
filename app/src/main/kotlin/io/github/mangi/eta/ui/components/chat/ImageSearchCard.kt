@@ -152,6 +152,13 @@ internal fun ImageSearchCard(id: String, searches: List<ToolActivityMessageUi>, 
                     // 以前没有这个分支，会落到 else 显示成「搜图失败」。
                     "pixiv_exhausted" -> R.string.pixiv_search_exhausted
                     "links" -> R.string.image_search_source_links
+                    // 图源自身挂了 / 没内容：必须与「搜图整体失败」分开说清楚，
+                    // 否则网络故障会被当成「这个词没图」。
+                    "danbooru_failed" -> R.string.image_search_danbooru_failed
+                    "danbooru_unavailable" -> R.string.image_search_danbooru_unavailable
+                    "danbooru_empty" -> R.string.image_search_danbooru_empty
+                    "booru_failed" -> R.string.image_search_booru_failed
+                    "booru_empty" -> R.string.image_search_booru_empty
                     "web_empty" -> R.string.image_search_empty
                     else -> if (results.isNotEmpty()) R.string.image_search_empty else R.string.image_search_failed
                 }

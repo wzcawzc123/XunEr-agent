@@ -29,4 +29,9 @@
     <string name="pixiv_search_exhausted">這個關鍵詞的結果已全部展示過，換個詞；或者說「重新搜」從頭再來</string>
     <string name="image_search_other_sources">搜尋其他網站</string>
     <string name="image_search_commons">維基共享資源</string>
+    <string name="image_search_booru_failed">Safebooru 連不上——這是網路問題，不是這個詞沒圖</string>
+    <string name="image_search_booru_empty">Safebooru 沒有這個詞的結果，試試英文底線標籤（如 shorekeeper_(wuthering_waves)）</string>
+    <string name="image_search_danbooru_failed">Danbooru 連不上——這是網路問題，不是這個詞沒圖</string>
+    <string name="image_search_danbooru_unavailable">目前版本不含 Danbooru 圖源</string>
+    <string name="image_search_danbooru_empty">Danbooru 沒有這個詞的結果，試試英文底線標籤（如 shorekeeper_(wuthering_waves)）</string>
 </resources>

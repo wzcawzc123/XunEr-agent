@@ -13,20 +13,23 @@ internal object AgentWebToolCatalog {
             name = ImageSearch.TOOL_NAME,
             description = "搜索现有公开图片并展示作品或来源链接。通用搜图默认查维基共享资源，二次元、同人和动漫游戏角色优先查 Pixiv。仅提到角色名也可根据上下文识别，例如胡桃和初音未来。点名 Pixiv/P 站用 pixiv，避开 Pixiv 或指定其他站点时用 web。查官方素材时在 query 中保留已知官网域名。新创作用生图工具。说明检索结果时，按 pixiv_status 和 pixiv_error 判断是否尝试过 Pixiv、是否命中或失败，code=links 仅表示返回了链接。保留外部结果来源。" +
                     "要更多同类结果时不要换关键词：用同一个 query 再调用一次会自动翻到下一页并跳过已返回过的作品；换关键词等于换一个去重桶，会重复返回同样的图。" +
-                    "搜图就用本工具，卡片本身会展示图片——不要为了核对结果去抓原始页面、下载图片，或用 read_image/read_images 把同一批图复现一遍。",
+                    "搜图就用本工具，卡片本身会展示图片——不要为了核对结果去抓原始页面、下载图片，或用 read_image/read_images 把同一批图复现一遍。" +
+                    "用户明确要图（「发给我看」「下载发我」）时，仍须下载后用 read_image/read_images 带 show_to_user=true 出卡片交付——上面禁的只是「为核对而重复」这一种。" +
+                    "读结果时注意 booru_status / danbooru_status：failed 表示该图源连不上（网络问题），empty 才是这个词真的没图，两者不能混为一谈。",
             parameters = JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("query", text("所需图片的关键词，保留明确指定的 site: 域名。", ImageSearch.MAX_QUERY_LENGTH))
                 .put("source", JSONObject().put("type", "string").put("enum", JSONArray(listOf("auto", "pixiv", "booru", "danbooru", "web")))
                     .put("description", "默认 auto：先查最合适的源，结果少于 3 条时自动用 Safebooru 补量。" +
                         "用户点名 Pixiv 用 pixiv；想多找同人图用 booru（英文标签覆盖更全）；" +
-                        "需要 R-18 内容用 danbooru（匿名可取，配合 rating 参数）；只要写真/纪实/百科素材或排除 Pixiv 时用 web。"))
+                        "需要 R-18 内容用 danbooru（匿名可取，配合 rating 参数）；若返回 danbooru_status=failed，是该源在本机连不上（网络），不要据此判断「该源没有这个角色的图」，改用 booru；只要写真/纪实/百科素材或排除 Pixiv 时用 web。"))
                 .put("subject_type", JSONObject().put("type", "string").put("enum", JSONArray(listOf("acg_character", "general")))
                     .put("description", "目标是动漫、漫画或游戏里的虚构角色时填 acg_character，包括仅按角色名搜图。目标含义不确定或属于现实事物时填 general。"))
                 .put("pixiv_query", text("可选，适合 Pixiv 的常用角色标签，如フータオ、初音ミク。", PixivSearch.MAX_QUERY_LENGTH))
-                .put("booru_query", text("可选，Safebooru 用的英文标签，形如 raiden_shogun、kafka_(honkai:_star_rail)；只认英文下划线写法，不认日文。", PixivSearch.MAX_QUERY_LENGTH))
+                .put("booru_query", text("可选，Safebooru 与 Danbooru 共用的英文标签（source=booru 或 danbooru 都读这个字段），形如 raiden_shogun、kafka_(honkai:_star_rail)、shorekeeper_(wuthering_waves)；只认英文下划线写法，不认中文或日文。", PixivSearch.MAX_QUERY_LENGTH))
                 .put("rating", JSONObject().put("type", "string")
                     .put("enum", JSONArray(listOf("general", "sensitive", "explicit", "all")))
                     .put("description", "仅 source=danbooru 有效：general 全年龄（默认）、sensitive 敏感、explicit R-18、all 不限。用户没明确要 R-18 时不要传 explicit。"))
+                .put("variants", boolean("仅 source=danbooru 有效，默认 false：过滤同一张原图的派生变体（改版/裁剪/差分，即 parent:none），避免重复图挤掉独立作品；代价是结果明显变少（全年龄约 -28%，R-18 约 -52%）。用户想看同一张图的全套变体时传 true。"))
                 .put("commons_query", text("可选，通用图源查找用最准确的名称，必要时使用英文通用名。", ImageSearch.MAX_QUERY_LENGTH))
                 .put("max_results", integer("希望返回的图片数，默认 24（上限 24）。", 1, 24))
                 .put("fresh", boolean("用户明确要求重新搜索/从头看时传 true，清空该关键词的翻页记录。")))
