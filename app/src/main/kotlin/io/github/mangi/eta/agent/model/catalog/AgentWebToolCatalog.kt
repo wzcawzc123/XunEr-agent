@@ -12,7 +12,8 @@ internal object AgentWebToolCatalog {
         tools.put(AgentToolSchema.function(
             name = ImageSearch.TOOL_NAME,
             description = "搜索现有公开图片并展示作品或来源链接。通用搜图默认查维基共享资源，二次元、同人和动漫游戏角色优先查 Pixiv。仅提到角色名也可根据上下文识别，例如胡桃和初音未来。点名 Pixiv/P 站用 pixiv，避开 Pixiv 或指定其他站点时用 web。查官方素材时在 query 中保留已知官网域名。新创作用生图工具。说明检索结果时，按 pixiv_status 和 pixiv_error 判断是否尝试过 Pixiv、是否命中或失败，code=links 仅表示返回了链接。保留外部结果来源。" +
-                    "要更多同类结果时不要换关键词：用同一个 query 再调用一次会自动翻到下一页并跳过已返回过的作品；换关键词等于换一个去重桶，会重复返回同样的图。",
+                    "要更多同类结果时不要换关键词：用同一个 query 再调用一次会自动翻到下一页并跳过已返回过的作品；换关键词等于换一个去重桶，会重复返回同样的图。" +
+                    "搜图就用本工具，卡片本身会展示图片——不要为了核对结果去抓原始页面、下载图片，或用 read_image/read_images 把同一批图复现一遍。",
             parameters = JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("query", text("所需图片的关键词，保留明确指定的 site: 域名。", ImageSearch.MAX_QUERY_LENGTH))
                 .put("source", JSONObject().put("type", "string").put("enum", JSONArray(listOf("auto", "pixiv", "booru", "web")))
