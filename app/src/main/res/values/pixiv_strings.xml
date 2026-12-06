@@ -26,6 +26,7 @@
     <string name="image_search_source_links">Related sources</string>
     <string name="image_search_empty">No matching images</string>
     <string name="image_search_failed">Image search failed</string>
+    <string name="pixiv_search_exhausted">All results for this keyword have been shown — try another keyword, or say "search again" to start over</string>
     <string name="image_search_other_sources">Search other sites</string>
     <string name="image_search_commons">Wikimedia Commons</string>
 </resources>

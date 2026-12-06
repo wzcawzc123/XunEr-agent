@@ -26,6 +26,7 @@
     <string name="image_search_source_links">相关来源</string>
     <string name="image_search_empty">没有找到匹配的图片</string>
     <string name="image_search_failed">搜图失败</string>
+    <string name="pixiv_search_exhausted">这个关键词的结果已全部展示过，换个词；或者说「重新搜」从头再来</string>
     <string name="image_search_other_sources">搜其他网站</string>
     <string name="image_search_commons">维基共享资源</string>
 </resources>
