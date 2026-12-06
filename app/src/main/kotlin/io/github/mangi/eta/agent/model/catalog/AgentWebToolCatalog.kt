@@ -16,13 +16,17 @@ internal object AgentWebToolCatalog {
                     "搜图就用本工具，卡片本身会展示图片——不要为了核对结果去抓原始页面、下载图片，或用 read_image/read_images 把同一批图复现一遍。",
             parameters = JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("query", text("所需图片的关键词，保留明确指定的 site: 域名。", ImageSearch.MAX_QUERY_LENGTH))
-                .put("source", JSONObject().put("type", "string").put("enum", JSONArray(listOf("auto", "pixiv", "booru", "web")))
+                .put("source", JSONObject().put("type", "string").put("enum", JSONArray(listOf("auto", "pixiv", "booru", "danbooru", "web")))
                     .put("description", "默认 auto：先查最合适的源，结果少于 3 条时自动用 Safebooru 补量。" +
-                        "用户点名 Pixiv 用 pixiv；想多找同人图用 booru（英文标签覆盖更全）；只要写真/纪实/百科素材或排除 Pixiv 时用 web。"))
+                        "用户点名 Pixiv 用 pixiv；想多找同人图用 booru（英文标签覆盖更全）；" +
+                        "需要 R-18 内容用 danbooru（匿名可取，配合 rating 参数）；只要写真/纪实/百科素材或排除 Pixiv 时用 web。"))
                 .put("subject_type", JSONObject().put("type", "string").put("enum", JSONArray(listOf("acg_character", "general")))
                     .put("description", "目标是动漫、漫画或游戏里的虚构角色时填 acg_character，包括仅按角色名搜图。目标含义不确定或属于现实事物时填 general。"))
                 .put("pixiv_query", text("可选，适合 Pixiv 的常用角色标签，如フータオ、初音ミク。", PixivSearch.MAX_QUERY_LENGTH))
                 .put("booru_query", text("可选，Safebooru 用的英文标签，形如 raiden_shogun、kafka_(honkai:_star_rail)；只认英文下划线写法，不认日文。", PixivSearch.MAX_QUERY_LENGTH))
+                .put("rating", JSONObject().put("type", "string")
+                    .put("enum", JSONArray(listOf("general", "sensitive", "explicit", "all")))
+                    .put("description", "仅 source=danbooru 有效：general 全年龄（默认）、sensitive 敏感、explicit R-18、all 不限。用户没明确要 R-18 时不要传 explicit。"))
                 .put("commons_query", text("可选，通用图源查找用最准确的名称，必要时使用英文通用名。", ImageSearch.MAX_QUERY_LENGTH))
                 .put("max_results", integer("希望返回的图片数，默认 24（上限 24）。", 1, 24))
                 .put("fresh", boolean("用户明确要求重新搜索/从头看时传 true，清空该关键词的翻页记录。")))

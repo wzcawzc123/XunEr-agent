@@ -1,0 +1,139 @@
+/*
+ * 基于 Mangi-11/Eta（GPL-3.0）扩展
+ * 作者：是你吗薰儿
+ */
+package io.github.mangi.eta.agent.web
+
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONArray
+
+/**
+ * Danbooru 图源：公开 API、**无需登录即可取到 R-18**（带 rating 分级）。
+ *
+ * 为什么加它：Pixiv 对匿名访客过滤 R-18，而 Eta 的搜图是匿名请求，所以搜不到露骨内容。
+ * Danbooru 匿名就能取，且 rating 字段直接标明 g/s/e，可以精确控制分级。
+ *
+ * 与 Safebooru 的关系：同属 Danbooru 系标签体系（英文 romanized 下划线），
+ * 所以标签推导逻辑可以复用；区别是 Danbooru 有 R-18、有作者字段、图在 cdn.donmai.us。
+ *
+ * 实测确认（2026-12-06）：
+ *  - 匿名 200，无 Cloudflare
+ *  - `page` 是页码，page=1/2 返回不同结果
+ *  - `rating:explicit` 过滤有效，返回全是 e
+ *  - cdn.donmai.us **无防盗链**，带不带 Referer 都 200
+ */
+internal object DanbooruSearch {
+    const val TOOL_SOURCE = "danbooru"
+
+    private val api: HttpUrl = "https://danbooru.donmai.us/posts.json".toHttpUrl()
+
+    /** 单次最多取多少；与 Pixiv 的 MAX_WORKS 对齐。 */
+    const val MAX_POSTS = 24
+
+    /**
+     * 分级。**默认 [General]**——R-18 必须显式要求，不能被默认搜出来。
+     *
+     * 注意 Danbooru 只有三档：g(eneral) / s(ensitive) / e(xplicit)，
+     * 没有 safe 这一档（它的 "s" 是 sensitive，不是 safe）。
+     */
+    enum class Rating(val wire: String?, val label: String) {
+        General("g", "全年龄"),
+        Sensitive("s", "敏感"),
+        Explicit("e", "R-18"),
+        All(null, "不限"),
+        ;
+
+        companion object {
+            fun parse(raw: String?): Rating = when (raw?.trim()?.lowercase()) {
+                "general", "g", "safe" -> General
+                "sensitive", "s" -> Sensitive
+                "explicit", "e", "r18", "r-18", "nsfw" -> Explicit
+                "all", "any" -> All
+                else -> General
+            }
+        }
+    }
+
+    /**
+     * 搜索一页。`page` 是页码（从 1 开始，Danbooru 的惯例），不是条目偏移。
+     *
+     * @param rating 分级过滤；[Rating.All] 时不加过滤
+     */
+    fun search(
+        transport: WebHttpTransport,
+        tag: String,
+        limit: Int,
+        page: Int = 1,
+        rating: Rating = Rating.General,
+    ): List<ImageSearchWork> {
+        if (tag.isBlank()) return emptyList()
+        val tags = buildString {
+            append(tag)
+            rating.wire?.let { append(" rating:").append(it) }
+        }
+        val url = api.newBuilder()
+            .addQueryParameter("limit", limit.coerceIn(1, MAX_POSTS).toString())
+            .addQueryParameter("page", page.coerceAtLeast(1).toString())
+            .addQueryParameter("tags", tags)
+            .build()
+        val response = transport.request(
+            url.toString(),
+            "GET",
+            headers = mapOf("User-Agent" to ImageSearch.USER_AGENT),
+            maxBytes = 1024 * 1024,
+        )
+        if (response.status != 200 || response.truncated) {
+            throw WebRequestException("IMAGE_SOURCE_UNAVAILABLE", "Danbooru 暂不可用", response.status)
+        }
+        val body = response.bytes.toString(Charsets.UTF_8).trim()
+        if (body.isEmpty() || body == "[]") return emptyList()
+        return parse(JSONArray(body), limit, tag)
+    }
+
+    private fun parse(array: JSONArray, limit: Int, searchTag: String): List<ImageSearchWork> = buildList {
+        for (index in 0 until array.length()) {
+            if (size >= limit) break
+            val post = array.optJSONObject(index) ?: continue
+            val postId = post.optLong("id")
+            if (postId <= 0L) continue
+            // 缩略图优先用 sample（约 850px），180x180 的 preview 在卡片里会糊；
+            // 两者都取不到就跳过这条——没有可加载的图 URL，卡片渲染不出来。
+            val imageUrl = post.optString("large_file_url").ifBlank { post.optString("preview_file_url") }
+                .takeIf { it.isNotBlank() } ?: continue
+            val original = post.optString("file_url").takeIf { it.isNotBlank() }
+            val characters = post.optString("tag_string_character").orEmpty()
+            add(
+                ImageSearchWork(
+                    id = "danbooru:$postId",
+                    title = titleFromCharacters(characters, searchTag, postId),
+                    // Danbooru 有明确的作者标签，不像 Safebooru 只能留空。
+                    artist = post.optString("tag_string_artist").orEmpty().replace('_', ' '),
+                    thumbnail = imageUrl,
+                    pages = 1,
+                    width = post.optInt("image_width"),
+                    height = post.optInt("image_height"),
+                    sourceUrl = "https://danbooru.donmai.us/posts/$postId",
+                    license = null,
+                    originalUrl = original,
+                ),
+            )
+        }
+    }
+
+    /**
+     * 标题：优先用与搜索词相关的角色标签，其次第一个角色标签，最后用编号。
+     *
+     * 与 Safebooru 同一套思路——避免标题变成与搜索无关的角色名。
+     */
+    internal fun titleFromCharacters(characters: String, searchTag: String, postId: Long): String {
+        val parts = characters.split(' ').filter { it.isNotBlank() }
+        val anchorWord = searchTag.lowercase().substringBefore('(').trim('_')
+        val anchor = if (anchorWord.isEmpty()) {
+            null
+        } else {
+            parts.firstOrNull { it.lowercase().contains(anchorWord) }
+        }
+        return (anchor ?: parts.firstOrNull())?.replace('_', ' ') ?: "Danbooru #$postId"
+    }
+}
