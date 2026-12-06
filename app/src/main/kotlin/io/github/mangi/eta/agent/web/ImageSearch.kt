@@ -403,7 +403,18 @@ internal object ImageSearch {
             } else {
                 val danbooruQuery = args.optString("booru_query").trim()
                     .takeIf { validQuery(it, MAX_QUERY_LENGTH) } ?: query
-                val danbooruKey = "danbooru|" + pagingKeyOf(null, query)
+                // 翻页 key 必须同时包含「实际请求的标签 + 分级 + 是否含变体」。
+                // 这三者共同决定结果集，只绑 query 时切换 rating / variants 会沿用旧页码：
+                // 页码错位 → 返回上一批内容 → 被 seenIds 去重吃掉 → 看起来「结果变少」。
+                // 实测（5.16.0 真机）：切 variants 后 6 条里 5 条与上一轮重复；再要 6 张只给 4 张
+                // （shorekeeper_ 有 2900+ 帖，不可能是池子见底）。
+                val includeVariants = args.optBoolean("variants", false)
+                val danbooruKey = listOf(
+                    "danbooru",
+                    pagingKeyOf(null, danbooruQuery),
+                    danbooruRating.wire ?: "all",
+                    if (includeVariants) "variants" else "roots",
+                ).joinToString("|")
                 val danbooruState = synchronized(commonsPagingStates) {
                     val now = System.currentTimeMillis()
                     val existing = booruPagingStates[danbooruKey]
