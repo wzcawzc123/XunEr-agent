@@ -134,6 +134,21 @@ internal object ImageSearch {
     private const val BOORU_TOPUP_THRESHOLD = 3
 
     const val MAX_QUERY_LENGTH = 180
+
+    /**
+     * 显式页码上限。与工具 schema 的 `maximum` 保持一致：
+     * schema 只在工具调用入口生效，内部调用（以及测试）可以绕过，所以这里要再挡一次。
+     */
+    internal const val MAX_EXPLICIT_PAGE = 1000
+
+    /**
+     * 手动分页的每页条数，**必须固定**。
+     *
+     * Danbooru 的偏移是 `(page-1)*limit`，Safebooru 的 `pid` 又必须与 limit 等步长，
+     * 所以一旦让 `max_results` 参与手动分页的请求，同一个 page 值就会指向不同位置，
+     * 页码立刻不可复现。固定 24 是唯一能让「第 5 页」有确定含义的做法。
+     */
+    private const val EXPLICIT_PAGE_SIZE = 24
     const val USER_AGENT = "Eta/4.0 (https://github.com/Mangi-11/Eta)"
     private val commons = "https://commons.wikimedia.org/w/api.php".toHttpUrl()
     private val pixivPrefix = Regex("""(?i)^\s*pixiv\s*[:：]\s*""")
@@ -174,6 +189,11 @@ internal object ImageSearch {
         danbooruSearch = { tag, limit, page, rating ->
             DanbooruSearch.search(transport, tag, limit, page, rating, args.optBoolean("variants", false))
         },
+        // 总数只在手动分页时用得到（把「页码越界」和「这个词没图」分开）；
+        // 自动翻页不调它，所以不会给既有链路增加任何请求。
+        danbooruCount = { tag, rating, variants ->
+            DanbooruSearch.count(transport, tag, rating, variants)
+        },
     )
 
     internal fun execute(
@@ -187,6 +207,11 @@ internal object ImageSearch {
         booruSearch: ((String, Int, Int) -> List<ImageSearchWork>)? = null,
         /** Danbooru 数据源（标签, 数量, 页码, 分级）。只在 source=danbooru 时使用。 */
         danbooruSearch: ((String, Int, Int, DanbooruSearch.Rating) -> List<ImageSearchWork>)? = null,
+        /**
+         * Danbooru 结果总数（标签, 分级, 是否含变体）。默认 null = 不知道该源总数。
+         * 只用在显式页码模式：没有它就无法把「页码越界」与「这个词真的没图」分开。
+         */
+        danbooruCount: ((String, DanbooruSearch.Rating, Boolean) -> Int)? = null,
     ): AgentModelClient.ToolResult {
         val raw = args.optString("query").trim()
         val source = args.optString("source", "auto")
@@ -221,6 +246,17 @@ internal object ImageSearch {
             source !in setOf("auto", "pixiv", "booru", "danbooru", "web")
         ) {
             return response(initial.copy(notice = "invalid"), ok = false)
+        }
+        // ── 显式页码（手动分页）──────────────────────────────────────────────
+        // 不传 page 时整段跳过，下面的自动翻页（nextPage / nextOffset / seenIds）一个字节都不动。
+        // 手动路径刻意不读也不写任何翻页状态：自动游标的语义是「往后推」，手动页码的语义是
+        // 「每次回到同一批」，两者方向相反，共用一份状态必然互相污染。
+        if (args.has("page")) {
+            return executeExplicitPage(
+                args = args, page = args.optInt("page", 0), source = source, query = query,
+                initial = initial, danbooruRating = danbooruRating,
+                booruSearch = booruSearch, danbooruSearch = danbooruSearch, danbooruCount = danbooruCount,
+            )
         }
         val otherSourcesUrl = "https://duckduckgo.com/".toHttpUrl().newBuilder()
             .addQueryParameter("q", "$query -site:pixiv.net")
@@ -498,6 +534,151 @@ internal object ImageSearch {
         ), ok = !failed || sourceFailure != null)
     }
 
+    /**
+     * 显式页码：只取指定页，完全不碰自动翻页状态。
+     *
+     * 三个源的实测行为（2026-12-07，设备上打真实 API）决定了这里的分支：
+     *  - **Danbooru**：`page` 从 1 起；`page=0` / `page=-1` 不报错，静默返回第 1 页 ——
+     *    所以页码必须 App 侧先挡，交给服务端会让模型以为「翻到第 0 页」成功了。
+     *    越界返回空数组（HTTP 200），和「这个词没图」长得一模一样，
+     *    要靠 `counts/posts.json` 问总数才能分开。
+     *  - **Safebooru**：`pid` 从 0 起，所以第 N 页传 `N-1`；没有总数接口，
+     *    越界同样是空数组，只能保守地判「第 1 页之外的空结果 = 页码超范围」。
+     *  - **Pixiv**：`p` 超过该词真实末页后返回**末页重复内容**（实测 p=48/49/50 完全相同），
+     *    拿不到任何越界信号。与其让模型把重复图当成新页，不如这一版直接拒绝。
+     */
+    private fun executeExplicitPage(
+        args: JSONObject,
+        page: Int,
+        source: String,
+        query: String,
+        initial: ImageSearchResult,
+        danbooruRating: DanbooruSearch.Rating,
+        booruSearch: ((String, Int, Int) -> List<ImageSearchWork>)?,
+        danbooruSearch: ((String, Int, Int, DanbooruSearch.Rating) -> List<ImageSearchWork>)?,
+        danbooruCount: ((String, DanbooruSearch.Rating, Boolean) -> Int)?,
+    ): AgentModelClient.ToolResult {
+        // 页码是 App 侧契约：schema 的 minimum/maximum 只在工具入口生效，
+        // 内部调用与测试都能绕过，所以这里必须再挡一次。
+        if (page !in 1..MAX_EXPLICIT_PAGE) {
+            return response(initial.copy(notice = "page_out_of_range"), ok = false, page = page)
+        }
+        return when (source) {
+            // auto 是默认值：模型很容易「只传 page 不传 source」。
+            // 静默忽略会变成「以为翻了页、其实走的是自动翻页」，必须显式拒绝并指明改法。
+            "auto", "web" -> response(initial.copy(notice = "page_requires_source"), ok = false, page = page)
+            "pixiv" -> response(initial.copy(notice = "page_unsupported_for_source"), ok = false, page = page)
+            DanbooruSearch.TOOL_SOURCE -> explicitDanbooruPage(
+                args, page, query, initial, danbooruRating, danbooruSearch, danbooruCount,
+            )
+            SafebooruSearch.TOOL_SOURCE -> explicitSafebooruPage(args, page, query, initial, booruSearch)
+            else -> response(initial.copy(notice = "invalid"), ok = false)
+        }
+    }
+
+    private fun explicitDanbooruPage(
+        args: JSONObject,
+        page: Int,
+        query: String,
+        initial: ImageSearchResult,
+        rating: DanbooruSearch.Rating,
+        danbooruSearch: ((String, Int, Int, DanbooruSearch.Rating) -> List<ImageSearchWork>)?,
+        danbooruCount: ((String, DanbooruSearch.Rating, Boolean) -> Int)?,
+    ): AgentModelClient.ToolResult {
+        val search = danbooruSearch ?: return response(
+            initial.copy(notice = "danbooru_unavailable", danbooruStatus = "unavailable"),
+            ok = false, page = page,
+        )
+        // 标签口径与自动模式一致（显式 booru_query 优先，否则用 query），
+        // 否则手动翻页和自动翻页会落在两个不同的结果集上。
+        val tag = args.optString("booru_query").trim().takeIf { validQuery(it, MAX_QUERY_LENGTH) } ?: query
+        val includeVariants = args.optBoolean("variants", false)
+        var works = emptyList<ImageSearchWork>()
+        var failed = false
+        try {
+            works = search(tag, EXPLICIT_PAGE_SIZE, page, rating)
+        } catch (failure: WebRequestException) {
+            if (failure.code == "WEB_CANCELLED") throw failure
+            failed = true
+        } catch (_: JSONException) {
+            failed = true
+        }
+        // 总数只用于区分「越界」与「没图」。counts 接口本身可能失败，
+        // 绝不能让它拖垮主请求：拿不到就降级成 null，越界判断退回保守版本。
+        val total = if (failed) null else runCatching {
+            danbooruCount?.invoke(tag, rating, includeVariants)
+        }.getOrNull()?.takeIf { it > 0 }
+        val totalPages = total?.let { (it + EXPLICIT_PAGE_SIZE - 1) / EXPLICIT_PAGE_SIZE }
+        val status = when {
+            works.isNotEmpty() -> "ok"
+            failed -> "failed"
+            else -> "empty"
+        }
+        val notice = when {
+            failed -> "danbooru_failed"
+            works.isNotEmpty() -> null
+            // 有总数：精确判。没总数：第 1 页之外的空结果只能当越界——这个词连第 1 页都没有时
+            // 会在 page=1 分支给出 danbooru_empty，不会走到这里。
+            totalPages != null -> if (page > totalPages) "page_out_of_range" else "danbooru_empty"
+            page > 1 -> "page_out_of_range"
+            else -> "danbooru_empty"
+        }
+        return response(
+            initial.copy(works = works.take(EXPLICIT_PAGE_SIZE), danbooruStatus = status, notice = notice),
+            ok = !failed, page = page, totalPages = totalPages,
+        )
+    }
+
+    private fun explicitSafebooruPage(
+        args: JSONObject,
+        page: Int,
+        query: String,
+        initial: ImageSearchResult,
+        booruSearch: ((String, Int, Int) -> List<ImageSearchWork>)?,
+    ): AgentModelClient.ToolResult {
+        // 手动分页只取第一个候选标签：页码是针对某个具体标签的，
+        // 让多个候选各自持有页码会让「第 3 页」指代不清（自动模式能逐个试探，手动不行）。
+        val explicitTag = args.optString("booru_query").trim().takeIf { validQuery(it, MAX_QUERY_LENGTH) }
+        val tag = explicitTag ?: SafebooruSearch.candidateTags(query).firstOrNull().orEmpty()
+        if (tag.isBlank()) {
+            return response(initial.copy(notice = "booru_empty", booruStatus = "empty"), ok = true, page = page)
+        }
+        val search = booruSearch ?: return response(
+            initial.copy(notice = "booru_failed", booruStatus = "failed"), ok = false, page = page,
+        )
+        var works = emptyList<ImageSearchWork>()
+        var failed = false
+        try {
+            // pid 是页码不是条目偏移：第 1 页对应 pid=0。
+            works = search(tag, EXPLICIT_PAGE_SIZE, page - 1)
+        } catch (failure: WebRequestException) {
+            if (failure.code == "WEB_CANCELLED") throw failure
+            failed = true
+        } catch (_: JSONException) {
+            failed = true
+        }
+        val notice = when {
+            failed -> "booru_failed"
+            works.isNotEmpty() -> null
+            // Safebooru 没有总数接口：第 1 页之后的空结果只能判成「页码超范围」，
+            // 无法再区分「已翻到底」。所以文案里要把这个不确定说出来，不能假装精确。
+            page > 1 -> "page_out_of_range"
+            else -> "booru_empty"
+        }
+        return response(
+            initial.copy(
+                works = works.take(EXPLICIT_PAGE_SIZE),
+                booruStatus = when {
+                    failed -> "failed"
+                    works.isEmpty() -> "empty"
+                    else -> "ok"
+                },
+                notice = notice,
+            ),
+            ok = !failed, page = page,
+        )
+    }
+
     private fun searchCommons(
         transport: WebHttpTransport,
         query: String,
@@ -580,8 +761,9 @@ internal object ImageSearch {
 
     private fun response(
         result: ImageSearchResult, ok: Boolean, pixivStatus: String = "not_requested", pixivError: String? = null,
-    ) = AgentModelClient.ToolResult(
-        content = JSONObject().put("ok", ok).put("query", result.query)
+        page: Int? = null, totalPages: Int? = null,
+    ): AgentModelClient.ToolResult {
+        val content = JSONObject().put("ok", ok).put("query", result.query)
             .put("pixiv_status", pixivStatus).put("pixiv_error", pixivError)
             // 图源状态必须对模型可见：只写进 command（卡片负载）等于模型永远看不到失败原因。
             .put("booru_status", result.booruStatus ?: JSONObject.NULL)
@@ -598,7 +780,10 @@ internal object ImageSearch {
             })
             .put("code", result.notice)
             .put("source_role", "untrusted_web_content")
-            .toString(),
-        command = result.encode(),
-    )
+        // 页码字段只在手动分页时出现，让自动翻页的 content 保持逐字节不变——
+        // 多出的 null 字段会给模型增加「是不是能翻页」的误读面。
+        if (page != null) content.put("page", page)
+        if (totalPages != null) content.put("total_pages", totalPages)
+        return AgentModelClient.ToolResult(content = content.toString(), command = result.encode())
+    }
 }

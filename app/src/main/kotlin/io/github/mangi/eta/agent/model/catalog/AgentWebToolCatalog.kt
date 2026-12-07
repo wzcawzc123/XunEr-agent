@@ -13,6 +13,7 @@ internal object AgentWebToolCatalog {
             name = ImageSearch.TOOL_NAME,
             description = "搜索现有公开图片并展示作品或来源链接。通用搜图默认查维基共享资源，二次元、同人和动漫游戏角色优先查 Pixiv。仅提到角色名也可根据上下文识别，例如胡桃和初音未来。点名 Pixiv/P 站用 pixiv，避开 Pixiv 或指定其他站点时用 web。查官方素材时在 query 中保留已知官网域名。新创作用生图工具。说明检索结果时，按 pixiv_status 和 pixiv_error 判断是否尝试过 Pixiv、是否命中或失败，code=links 仅表示返回了链接。保留外部结果来源。" +
                     "要更多同类结果时不要换关键词：用同一个 query 再调用一次会自动翻到下一页并跳过已返回过的作品；换关键词等于换一个去重桶，会重复返回同样的图。" +
+                    "用户要「第 N 页」时传 page（从 1 开始，仅 source=danbooru/booru 支持），不要靠连续调用几十次模拟翻页。" +
                     "搜图就用本工具，卡片本身会展示图片——不要为了核对结果去抓原始页面、下载图片，或用 read_image/read_images 把同一批图复现一遍。" +
                     "用户明确要图（「发给我看」「下载发我」）时，仍须下载后用 read_image/read_images 带 show_to_user=true 出卡片交付——上面禁的只是「为核对而重复」这一种。" +
                     "读结果时注意 booru_status / danbooru_status：failed 表示该图源连不上（网络问题），empty 才是这个词真的没图，两者不能混为一谈。",
@@ -31,8 +32,14 @@ internal object AgentWebToolCatalog {
                     .put("description", "仅 source=danbooru 有效：general 全年龄（默认）、sensitive 敏感、explicit R-18、all 不限。用户没明确要 R-18 时不要传 explicit。"))
                 .put("variants", boolean("仅 source=danbooru 有效，默认 false：过滤同一张原图的派生变体（改版/裁剪/差分，即 parent:none），避免重复图挤掉独立作品；代价是结果明显变少（全年龄约 -28%，R-18 约 -52%）。用户想看同一张图的全套变体时传 true。"))
                 .put("commons_query", text("可选，通用图源查找用最准确的名称，必要时使用英文通用名。", ImageSearch.MAX_QUERY_LENGTH))
-                .put("max_results", integer("希望返回的图片数，默认 24（上限 24）。", 1, 24))
-                .put("fresh", boolean("用户明确要求重新搜索/从头看时传 true，清空该关键词的翻页记录。")))
+                .put("max_results", integer("希望返回的图片数，默认 24（上限 24）。传了 page 时本字段无效——手动分页每页固定 24 条，否则页码会错位。", 1, 24))
+                // 显式页码：Danbooru 的 offset 是 (page-1)*limit，Safebooru 的 pid 是页码本身。
+                // 都靠 App 侧换算，所以这里的 page 是统一的「用户可见第几页」（1 起）。
+                .put("page", integer("可选，直接取指定页码（从 1 开始，每页 24 张），仅 source=danbooru 和 source=booru 支持。" +
+                    "用户说「第 N 页」「跳到第 N 页」时用它；传了它就只返回那一页，不读也不推进自动翻页进度。" +
+                    "不传则完全沿用自动翻页（同一个 query 再调一次自动往后翻）。" +
+                    "page 与 source=auto/web/pixiv 一起传会被拒绝：auto/web 没有页码概念，pixiv 暂不支持直接翻页。", 1, 1000))
+                .put("fresh", boolean("用户明确要求重新搜索/从头看时传 true，清空该关键词的翻页记录。传了 page 时本字段无意义（手动分页不读写翻页记录）。")))
                 .put("required", JSONArray().put("query"))
                 .put("additionalProperties", false),
         ))

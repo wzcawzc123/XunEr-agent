@@ -7,6 +7,7 @@ package io.github.mangi.eta.agent.web
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Danbooru 图源：公开 API、**无需登录即可取到 R-18**（带 rating 分级）。
@@ -27,6 +28,13 @@ internal object DanbooruSearch {
     const val TOOL_SOURCE = "danbooru"
 
     private val api: HttpUrl = "https://danbooru.donmai.us/posts.json".toHttpUrl()
+
+    /**
+     * 结果总数接口。手动分页要靠它把「页码越界」和「这个词真的没图」分开——
+     * 两者在 posts.json 上都表现为 `[]`，只看单页响应无法区分（实测：16 页的词，page=17 与
+     * 一个完全没结果的标签返回的结构完全相同）。
+     */
+    private val counts: HttpUrl = "https://danbooru.donmai.us/counts/posts.json".toHttpUrl()
 
     /** 单次最多取多少；与 Pixiv 的 MAX_WORKS 对齐。 */
     const val MAX_POSTS = 24
@@ -91,22 +99,57 @@ internal object DanbooruSearch {
         rating: Rating,
         includeVariants: Boolean,
     ): HttpUrl {
-        // 变体去重：Danbooru 上同一张原图的改版／裁剪／差分会被建成 child post（parent_id 非空），
-        // 直接搜同一个标签时它们会挤掉真正的独立作品。`parent:none` 只保留无父帖的根帖。
-        // 实测代价（2026-12-07）：wuthering_waves 63023 → 45091（-28.5%），
-        // rating:explicit 4676 → 2223（-52.5%，R-18 变体占比更高）。
-        // 已知局限：同一次上传的连拍（连续 id、彼此无 parent 关联）滤不掉。
-        val tags = buildString {
-            append(tag)
-            rating.wire?.let { append(" rating:").append(it) }
-            // 调用方若已显式给出 parent: 条件，就不再追加，避免冲突。
-            if (!includeVariants && !tag.contains("parent:")) append(" parent:none")
-        }
         return api.newBuilder()
             .addQueryParameter("limit", limit.coerceIn(1, MAX_POSTS).toString())
             .addQueryParameter("page", page.coerceAtLeast(1).toString())
-            .addQueryParameter("tags", tags)
+            .addQueryParameter("tags", tagsOf(tag, rating, includeVariants))
             .build()
+    }
+
+    /**
+     * 查询用的标签串：标签 + 分级 + 变体过滤。
+     *
+     * 抽出来是为了让 `posts.json` 与 `counts/posts.json` 用**完全相同**的过滤条件——
+     * 两边口径一旦不一致，算出来的总页数就和真实能翻到的页数对不上，
+     * 「页码越界」会误判。
+     *
+     * 变体去重背景：Danbooru 上同一张原图的改版／裁剪／差分会被建成 child post（parent_id 非空），
+     * 直接搜同一个标签时它们会挤掉真正的独立作品。`parent:none` 只保留无父帖的根帖。
+     * 实测代价（2026-12-07）：wuthering_waves 63023 → 45091（-28.5%），
+     * rating:explicit 4676 → 2223（-52.5%，R-18 变体占比更高）。
+     * 已知局限：同一次上传的连拍（连续 id、彼此无 parent 关联）滤不掉。
+     */
+    internal fun tagsOf(tag: String, rating: Rating, includeVariants: Boolean): String = buildString {
+        append(tag)
+        rating.wire?.let { append(" rating:").append(it) }
+        // 调用方若已显式给出 parent: 条件，就不再追加，避免冲突。
+        if (!includeVariants && !tag.contains("parent:")) append(" parent:none")
+    }
+
+    /**
+     * 结果总数（分页用）。
+     *
+     * 失败一律抛异常，由调用方降级——**不要**在这里吞掉错误返回 0：
+     * 0 会被上层解释成「这个词没有内容」，从而把网络故障报成空结果，
+     * 正是 5.16.0 修过的那类误判。
+     */
+    fun count(transport: WebHttpTransport, tag: String, rating: Rating, includeVariants: Boolean): Int {
+        if (tag.isBlank()) return 0
+        val url = counts.newBuilder()
+            .addQueryParameter("tags", tagsOf(tag, rating, includeVariants))
+            .build()
+        val response = transport.request(
+            url.toString(),
+            "GET",
+            headers = mapOf("User-Agent" to ImageSearch.USER_AGENT),
+            maxBytes = 64 * 1024,
+        )
+        if (response.status != 200 || response.truncated) {
+            throw WebRequestException("IMAGE_SOURCE_UNAVAILABLE", "Danbooru 计数接口暂不可用", response.status)
+        }
+        val body = response.bytes.toString(Charsets.UTF_8).trim()
+        if (body.isEmpty()) return 0
+        return JSONObject(body).optJSONObject("counts")?.optInt("posts", 0) ?: 0
     }
 
     private fun parse(array: JSONArray, limit: Int, searchTag: String): List<ImageSearchWork> = buildList {
