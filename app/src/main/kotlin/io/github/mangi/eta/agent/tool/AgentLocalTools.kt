@@ -13,6 +13,7 @@ import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.web.AgentWebTools
+import io.github.mangi.eta.agent.web.HavenSearch
 import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.agent.web.PixivSearch
 import io.github.mangi.eta.agent.web.WebHttpTransport
@@ -345,6 +346,15 @@ internal class AgentLocalTools(
                             transport = imageSearchTransport,
                             webSearch = { webTools.execute("web_search", it) },
                         )
+                    }
+                }
+                // HentaiHaven 检索：复用同一匿名传输层（无 Cookie、不跟随重定向、有超时上限），
+                // base URL 与域名白名单在客户端里，模型无法改指向。
+                HavenSearch.TOOL_NAME -> {
+                    if (!browserToolsEnabled()) {
+                        textResult(errorResult("BROWSER_TOOLS_DISABLED", "请先启用网页搜索、读取与浏览器工具"))
+                    } else {
+                        HavenSearch.execute(args, imageSearchTransport)
                     }
                 }
                 "web_search", "fetch_url" -> {

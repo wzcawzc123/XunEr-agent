@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.media.ImageDisplayPayload
+import io.github.mangi.eta.agent.web.HavenSearch
 import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
@@ -363,6 +364,13 @@ internal fun ChatMessageItem(
             )
             // 图片搜索结果（移植自 FvcJier/Eta_FJ）：Pixiv / 通用图源的搜索卡片。
             ImageSearch.isTool(message.toolName) -> ImageSearchCard(
+                id = message.id,
+                searches = listOf(message),
+                modifier = modifier,
+            )
+            // HentaiHaven 检索结果：按 toolName 分发，不走 ImageDisplayPayload，
+            // 因此不会与图片负载互相误判（两者共用 ToolFinished.command 通道）。
+            message.toolName == HavenSearch.TOOL_NAME -> HavenSearchCard(
                 id = message.id,
                 searches = listOf(message),
                 modifier = modifier,

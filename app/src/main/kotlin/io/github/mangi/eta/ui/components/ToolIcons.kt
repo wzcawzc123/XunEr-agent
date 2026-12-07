@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Notifications
@@ -97,6 +98,7 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "open_system_panel" -> Icons.Rounded.WebAsset
     "read_image", "read_images" -> Icons.Rounded.Image
     "image_search", "pixiv_search" -> Icons.Rounded.TravelExplore
+    "haven_search" -> Icons.Rounded.Movie
     "skills_list", "skills_read", "skills_read_resource",
     "skills_list_curated", "skills_inspect_github", "skills_install_from_github",
         -> Icons.Rounded.Extension

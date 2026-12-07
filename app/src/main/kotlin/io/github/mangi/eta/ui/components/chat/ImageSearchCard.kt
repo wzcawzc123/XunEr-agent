@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
@@ -452,10 +451,6 @@ private fun PixivArtwork(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(work.title, Modifier.weight(1f), color = Color.White, fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (onSourceClick != null) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, null,
-                            Modifier.padding(start = 3.dp).size(11.dp), tint = Color.White.copy(alpha = 0.85f))
-                    }
                 }
                 val count = remember(likes) {
                     likes?.let {

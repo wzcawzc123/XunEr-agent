@@ -39,4 +39,14 @@
     <string name="image_search_page_requires_source">A page number needs an explicit source — pass source=danbooru or source=booru</string>
     <string name="image_search_page_unsupported">This source has no direct paging — only danbooru and booru accept a page number</string>
     <string name="image_search_page_out_of_range">That page has nothing — the page number is past the last page, or you have reached the end (Safebooru does not report a total)</string>
+    <string name="haven_search_title">Video search</string>
+    <string name="haven_search_loading">Searching…</string>
+    <string name="haven_search_empty">No matching titles</string>
+    <string name="haven_search_failed">Search service unreachable — network or server problem, not a sign of no results</string>
+    <string name="haven_search_unavailable">Search service returned an unexpected response</string>
+    <string name="haven_search_invalid">Invalid parameters — check the query, page and page count</string>
+    <string name="haven_search_more">Show %1$d more</string>
+    <string name="haven_search_less">Collapse</string>
+    <string name="haven_search_untrusted">External result</string>
+    <string name="haven_search_en">EN</string>
 </resources>

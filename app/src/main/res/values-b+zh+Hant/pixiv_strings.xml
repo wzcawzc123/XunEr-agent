@@ -39,4 +39,14 @@
     <string name="image_search_page_requires_source">指定頁碼必須同時指定圖源——請傳 source=danbooru 或 source=booru</string>
     <string name="image_search_page_unsupported">這個圖源不支援直接翻頁——只有 danbooru 和 booru 接受頁碼</string>
     <string name="image_search_page_out_of_range">這一頁沒有內容——頁碼超出了最後一頁，或者已經翻到底（Safebooru 不提供總數）</string>
+    <string name="haven_search_title">影片檢索</string>
+    <string name="haven_search_loading">正在檢索…</string>
+    <string name="haven_search_empty">沒有找到符合的影片</string>
+    <string name="haven_search_failed">檢索服務連不上——這是網路或服務端問題，不是「沒有結果」</string>
+    <string name="haven_search_unavailable">檢索服務回應異常，暫時無法顯示結果</string>
+    <string name="haven_search_invalid">檢索參數不合法——檢查關鍵詞、頁碼和合併頁數</string>
+    <string name="haven_search_more">再顯示 %1$d 條</string>
+    <string name="haven_search_less">收起</string>
+    <string name="haven_search_untrusted">外部結果</string>
+    <string name="haven_search_en">EN</string>
 </resources>
