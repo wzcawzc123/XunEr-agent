@@ -138,6 +138,11 @@ internal object ImageSearch {
     /**
      * 显式页码上限。与工具 schema 的 `maximum` 保持一致：
      * schema 只在工具调用入口生效，内部调用（以及测试）可以绕过，所以这里要再挡一次。
+     *
+     * 这个 1000 **不是随手定的**：实测 Danbooru 的 page=1000 有数据、page=1001 直接
+     * HTTP 410 Gone（不是空数组）。一旦把上限放宽，410 会走进「源不可用」分支，
+     * 被报成 danbooru_failed（网络故障），而不是 page_out_of_range。
+     * 换句话说，这个常量跟 Danbooru 服务端的硬上限是绑定的，改之前先重新实测。
      */
     internal const val MAX_EXPLICIT_PAGE = 1000
 
