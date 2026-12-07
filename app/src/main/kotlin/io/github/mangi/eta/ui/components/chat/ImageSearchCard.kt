@@ -66,6 +66,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.agent.web.PixivSearch
 import io.github.mangi.eta.agent.web.ImageSearchResult
+import io.github.mangi.eta.agent.web.ImageSearchSource
 import io.github.mangi.eta.agent.web.ImageSearchWork
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
@@ -97,6 +98,45 @@ internal fun imageGalleryResults(searches: List<ToolActivityMessageUi>): List<Im
 
 internal fun List<ImageSearchResult>.distinctWorks(): List<ImageSearchWork> =
     flatMap(ImageSearchResult::works).distinctBy(ImageSearchWork::artworkUrl)
+
+/**
+ * 空结果时该显示哪条状态文案。
+ *
+ * 抽成纯函数是有教训的：卡片里那段 `when` 以前没有任何测试覆盖，`invalid` / `web_failed`
+ * / `page_*` 缺分支就这么漏了半年——一路落到 else 被显示成「搜图失败」，把「参数不合法」
+ * 和「图源连不上」混成一句话。项目没有 Compose UI 测试基础设施（无 androidTest、无
+ * ui-test-junit4），所以判定逻辑必须移出 Composable 才能用 JVM 单测锁住。
+ *
+ * @param notice 工具返回的 notice / code；null 表示这次调用没有产生搜索负载
+ * @param toolFailed 工具整体失败。schema 层的参数校验在工具执行前就返回了，
+ *   那时 command 为空、notice 也无从产生，只能靠这个标志识别
+ * @param hasResults 是否已有其他成功的搜索结果（决定兜底用「没有匹配的图片」还是「搜图失败」）
+ */
+internal fun imageSearchStatusResId(notice: String?, toolFailed: Boolean, hasResults: Boolean): Int = when {
+    notice == null && toolFailed -> R.string.image_search_invalid
+    else -> when (notice) {
+        "pixiv_disabled" -> R.string.image_search_pixiv_disabled
+        "pixiv_failed" -> R.string.pixiv_search_failed
+        "pixiv_empty" -> R.string.pixiv_search_empty
+        // 「翻页到底」不是失败：这个词的结果已经全给过了。
+        "pixiv_exhausted" -> R.string.pixiv_search_exhausted
+        "links" -> R.string.image_search_source_links
+        // 图源自身挂了 / 没内容：必须与「搜图整体失败」分开说清楚，
+        // 否则网络故障会被当成「这个词没图」。
+        "danbooru_failed" -> R.string.image_search_danbooru_failed
+        "danbooru_unavailable" -> R.string.image_search_danbooru_unavailable
+        "danbooru_empty" -> R.string.image_search_danbooru_empty
+        "booru_failed" -> R.string.image_search_booru_failed
+        "booru_empty" -> R.string.image_search_booru_empty
+        "web_empty" -> R.string.image_search_empty
+        "invalid" -> R.string.image_search_invalid
+        "web_failed" -> R.string.image_search_web_failed
+        "page_requires_source" -> R.string.image_search_page_requires_source
+        "page_unsupported_for_source" -> R.string.image_search_page_unsupported
+        "page_out_of_range" -> R.string.image_search_page_out_of_range
+        else -> if (hasResults) R.string.image_search_empty else R.string.image_search_failed
+    }
+}
 
 @Composable
 internal fun ImageSearchCard(id: String, searches: List<ToolActivityMessageUi>, modifier: Modifier = Modifier) {
@@ -144,31 +184,11 @@ internal fun ImageSearchCard(id: String, searches: List<ToolActivityMessageUi>, 
             if (works.isNotEmpty()) {
                 SearchWorks(id, works)
             } else {
-                val status = when (latestResult?.notice) {
-                    "pixiv_disabled" -> R.string.image_search_pixiv_disabled
-                    "pixiv_failed" -> R.string.pixiv_search_failed
-                    "pixiv_empty" -> R.string.pixiv_search_empty
-                    // 「翻页到底」不是失败：这个词的结果已经全给过了。
-                    // 以前没有这个分支，会落到 else 显示成「搜图失败」。
-                    "pixiv_exhausted" -> R.string.pixiv_search_exhausted
-                    "links" -> R.string.image_search_source_links
-                    // 图源自身挂了 / 没内容：必须与「搜图整体失败」分开说清楚，
-                    // 否则网络故障会被当成「这个词没图」。
-                    "danbooru_failed" -> R.string.image_search_danbooru_failed
-                    "danbooru_unavailable" -> R.string.image_search_danbooru_unavailable
-                    "danbooru_empty" -> R.string.image_search_danbooru_empty
-                    "booru_failed" -> R.string.image_search_booru_failed
-                    "booru_empty" -> R.string.image_search_booru_empty
-                    "web_empty" -> R.string.image_search_empty
-                    // 下面五个以前没有分支，全部落到 else：参数非法被说成「没有匹配的图片」、
-                    // 网页兜底失败被说成「搜图失败」，用户与模型都拿不到可执行的线索。
-                    "invalid" -> R.string.image_search_invalid
-                    "web_failed" -> R.string.image_search_web_failed
-                    "page_requires_source" -> R.string.image_search_page_requires_source
-                    "page_unsupported_for_source" -> R.string.image_search_page_unsupported
-                    "page_out_of_range" -> R.string.image_search_page_out_of_range
-                    else -> if (results.isNotEmpty()) R.string.image_search_empty else R.string.image_search_failed
-                }
+                val status = imageSearchStatusResId(
+                    notice = latestResult?.notice,
+                    toolFailed = latest.status == ToolActivityStatusUi.Failed,
+                    hasResults = results.isNotEmpty(),
+                )
                 val uriHandler = LocalUriHandler.current
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                     Text(stringResource(status), color = colors.onSurfaceVariantSummary, fontSize = 13.sp)
@@ -443,7 +463,15 @@ private fun PixivArtwork(
                         "\u2665\uFE0E ${formatter.format(it)}"
                     }
                 }
-                val source = if (work.isPixiv) "Pixiv" else stringResource(R.string.image_search_commons)
+                // 图源名必须按 id 前缀取。以前这里是 `if (work.isPixiv) "Pixiv" else "Commons"`，
+                // 结果 Danbooru / Safebooru 的图全被标成「维基共享资源」——给模型的 content 字段
+                // 早就修对了，界面这条独立路径一直没跟上。
+                val source = when (work.sourceName) {
+                    ImageSearchSource.Pixiv -> "Pixiv"
+                    ImageSearchSource.Danbooru -> "Danbooru"
+                    ImageSearchSource.Safebooru -> "Safebooru"
+                    ImageSearchSource.Commons -> stringResource(R.string.image_search_commons)
+                }
                 val details = listOfNotNull(source, work.artist.takeIf(String::isNotBlank), work.license, count)
                     .joinToString(" · ")
                 if (details.isNotEmpty()) {

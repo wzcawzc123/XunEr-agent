@@ -54,9 +54,31 @@ internal data class ImageSearchWork(
 ) {
     // Missing source URLs identify Pixiv works saved before generic search was introduced.
     val isPixiv: Boolean get() = sourceUrl == null
+
+    /**
+     * 图源显示名。**卡片必须用它，不要再用「不是 Pixiv 就是 Commons」那种二元猜测。**
+     *
+     * 历史坑：卡片曾经写成 `if (isPixiv) "Pixiv" else "Commons"`，于是所有 Danbooru 和
+     * Safebooru 的图都被标成「维基共享资源」。5.16.0 修「sourceLabels 按 id 前缀判定」时
+     * 只改了给模型看的 content 字段，没改卡片渲染，于是同一个 bug 在界面上又活了半年。
+     * 判定逻辑收敛到这里一处，卡片只负责取 [sourceName]。
+     */
+    val sourceName: ImageSearchSource get() = when {
+        id.startsWith("danbooru:") -> ImageSearchSource.Danbooru
+        id.startsWith("safebooru:") -> ImageSearchSource.Safebooru
+        id.startsWith("commons:") -> ImageSearchSource.Commons
+        else -> ImageSearchSource.Pixiv
+    }
+
     val artworkUrl: String get() = sourceUrl ?: "https://www.pixiv.net/artworks/$id"
     val aspectRatio: Float? get() = if (width > 0 && height > 0) width.toFloat() / height else null
 }
+
+/** 图源标识。与 [ImageSearchWork.id] 的前缀一一对应。 */
+internal enum class ImageSearchSource {
+    Pixiv, Danbooru, Safebooru, Commons,
+}
+
 
 @Serializable
 internal data class ImageSearchLink(val title: String, val url: String)
