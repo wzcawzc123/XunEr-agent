@@ -378,6 +378,13 @@ internal class AgentLoop(
                         AndroidAgentLogger.info(
                             "l0_compact tool=${outcome.call.name} ${raw.length}->${compacted.length}",
                         )
+                    } else if (raw.length > AgentToolOutputCompactor.SOFT_LIMIT_CHARS) {
+                        // 超过文本阈值却原样放行 = 走了结构化通道。
+                        // 没有这条埋点，日志里「没有 l0_compact」既可能是「阈值够用」也可能是
+                        // 「这次刚好没超」，装机后无从判断 32K 这个阈值到底够不够。
+                        AndroidAgentLogger.debug {
+                            "l0_pass tool=${outcome.call.name} len=${raw.length}"
+                        }
                     }
                     val finalContent = if (index == usageTargetIndex && usageGauge != null) {
                         compacted + "\n\n" + usageGauge
