@@ -214,4 +214,55 @@ class HavenSearchTest {
         // 人类可读摘要不能被误认成 payload
         assertNull(HavenSearchResult.decode("影片检索"))
     }
+
+    // ── command 预算：卡片数据过 IPC 会被按字符裁到 16000 ──────────────────
+
+    private fun manyItems(count: Int): List<HavenItem> = List(count) { index ->
+        HavenItem(
+            slug = "slug-$index",
+            title = "Title $index 作品标题",
+            posterUrl = "https://img.hentaihaven.xxx/poster/$index.jpg",
+            url = "https://hentaihaven.com/anime/slug-$index",
+            mediaType = "tv",
+        )
+    }
+
+    @Test
+    fun encodeBudgetStaysBelowIpcTruncationLine() {
+        // 这条不变式是本 bug 的根因：encode 预算必须低于 IPC 的 16000 裁剪线，
+        // 否则「按条数裁剪」这道防线根本等不到生效，command 先被按字符砍断。
+        assertTrue(HavenSearchResult.MAX_COMMAND_ENCODE_CHARS < 16_000)
+    }
+
+    @Test
+    fun encode_truncatesItemsInsteadOfEmittingBrokenJson() {
+        // 5 页 200 条：全量编码远超 IPC 裁剪线。旧实现整份交出去 → 被裁断 → decode 返回 null
+        // → 卡片显示「没有结果」，而模型 content 里有 200 条。
+        val items = manyItems(200)
+        val result = HavenSearchResult(query = "love", items = items, totalItems = items.size)
+
+        val encoded = result.encode()
+        assertTrue(encoded.length <= HavenSearchResult.MAX_COMMAND_ENCODE_CHARS)
+
+        val decoded = HavenSearchResult.decode(encoded)
+        assertNotNull("裁剪后必须仍是可解析的完整 JSON", decoded)
+        assertTrue(decoded!!.itemsTruncated)
+        assertEquals(200, decoded.totalItems)
+        assertTrue(decoded.items.isNotEmpty())
+        assertTrue(decoded.items.size < items.size)
+        // 保留的是前若干条，顺序不乱：卡片仍能点进前几条。
+        assertEquals(items.first().slug, decoded.items.first().slug)
+    }
+
+    @Test
+    fun encode_keepsSinglePageResultIntact() {
+        // 1 页 40 条约 11K，在预算内：不得裁剪，也不得改变既有 round-trip 行为。
+        val items = manyItems(40)
+        val result = HavenSearchResult(query = "love", items = items, totalItems = items.size)
+        val decoded = HavenSearchResult.decode(result.encode())
+        assertNotNull(decoded)
+        assertFalse(decoded!!.itemsTruncated)
+        assertEquals(40, decoded.items.size)
+        assertEquals(result, decoded)
+    }
 }
