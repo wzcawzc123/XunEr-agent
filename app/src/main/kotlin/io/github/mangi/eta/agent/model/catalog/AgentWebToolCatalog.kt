@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model.catalog
 
+import io.github.mangi.eta.agent.web.HavenSearch
 import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.agent.web.PixivSearch
 import org.json.JSONArray
@@ -41,6 +42,25 @@ internal object AgentWebToolCatalog {
                     "page 与 source=auto/web/pixiv 一起传会被拒绝：auto/web 没有页码概念，pixiv 暂不支持直接翻页。", 1, 1000))
                 .put("fresh", boolean("用户明确要求重新搜索/从头看时传 true，清空该关键词的翻页记录。传了 page 时本字段无意义（手动分页不读写翻页记录）。")))
                 .put("required", JSONArray().put("query"))
+                .put("additionalProperties", false),
+        ))
+        // HentaiHaven 检索：成人向视频站，卡片只展示封面与标题，点击跳浏览器。
+        // 描述刻意写窄（点名站点 + 触发条件），避免模型在无关话题上主动调用。
+        tools.put(AgentToolSchema.function(
+            name = HavenSearch.TOOL_NAME,
+            description = "检索 HentaiHaven 影片库（成人向站点），返回封面、标题与作品页链接，结果会渲染成可点击的卡片。" +
+                "只在用户明确要看、要找这类影片时调用；不要为了「可能有视频」而在无关话题上主动调用。" +
+                "站内标题基本是日文罗马音或英文，纯中文关键词经常搜不到东西——用英文或罗马音（如 sister、onee、milf）更容易命中。" +
+                "翻页：同一个关键词要更多结果时传 page=2、page=3 继续往后翻，不要换关键词重搜（换词等于换结果集，会重复或漏掉）；" +
+                "pages 是从 page 起连续合并的页数（1~5），只在一次要多页时才传。" +
+                "回答「能不能翻页 / 翻到哪了 / 还有没有」时，只能依据实际调用返回的 page、end_page、has_next，" +
+                "不要凭印象声称自己翻过某一页——没有真的调用就不要说翻了。" +
+                "默认取 1 页（40 条）；卡片本身会展示封面，不要为了核对结果去抓原始页面或下载图片。",
+            parameters = JSONObject().put("type", "object").put("properties", JSONObject()
+                .put("q", text("检索词，按标题、系列名匹配，中英文均可。", HavenSearch.MAX_QUERY_LENGTH))
+                .put("page", integer("从 1 开始的页码，默认 1。用户说「下一页」时在上一页基础上加一。", 1, HavenSearch.MAX_PAGE))
+                .put("pages", integer("从 page 起连续合并的页数，默认 1（每页 40 条），上限 5。只有用户要「多来点」时才需要调大。", 1, HavenSearch.MAX_PAGES)))
+                .put("required", JSONArray().put("q"))
                 .put("additionalProperties", false),
         ))
         if (includeSearch) tools.put(AgentToolSchema.function(

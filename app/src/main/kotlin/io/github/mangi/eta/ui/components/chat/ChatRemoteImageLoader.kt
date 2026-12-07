@@ -159,6 +159,22 @@ internal object ChatRemoteImageLoader {
     fun cachedSearchThumbnail(work: ImageSearchWork): ImageBitmap? =
         previewCache.get(if (work.isPixiv) "pixiv:${work.thumbnail}" else work.thumbnail)
 
+    /**
+     * HentaiHaven 图床缩略图。
+     *
+     * 与其它图源不同：`img.hentaihaven.xxx` 在部分网络下直连不可达（实测 shell/直连 TLS reset，
+     * 浏览器能通是因为走了系统代理），所以这条走带代理的 [fetch]，而不是 [fetchPreviewBytes]
+     * 的 `Proxy.NO_PROXY` 直连——否则卡片上永远是破图图标。
+     *
+     * SSRF 面不变：host 已在 [io.github.mangi.eta.agent.web.HavenSearch] 侧白名单，
+     * 这里再挡一次，只接受该图床主机名。
+     */
+    suspend fun havenThumbnail(rawUrl: String): ImageBitmap? {
+        val url = publicUrl(rawUrl) ?: return null
+        if (!url.host.equals("img.hentaihaven.xxx", ignoreCase = true)) return null
+        return preview("haven:$rawUrl") { fetch(url, 2 * 1024 * 1024, imageOnly = true) }
+    }
+
     suspend fun pixivThumbnail(rawUrl: String): ImageBitmap? {
         val url = PixivSearch.imageUrl(rawUrl) ?: return null
         val square = if ("/540x540_70/" in rawUrl) {
