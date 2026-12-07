@@ -34,4 +34,9 @@
     <string name="image_search_danbooru_failed">Danbooru is unreachable — this is a network error, not an empty tag</string>
     <string name="image_search_danbooru_unavailable">Danbooru is unavailable in this build</string>
     <string name="image_search_danbooru_empty">Danbooru found nothing for this tag — try an English underscore tag (e.g. shorekeeper_(wuthering_waves))</string>
+    <string name="image_search_invalid">The search parameters were rejected — check the keyword, the result count and the source value</string>
+    <string name="image_search_web_failed">The web image source is unreachable — this is a network error, not an empty result</string>
+    <string name="image_search_page_requires_source">A page number needs an explicit source — pass source=danbooru or source=booru</string>
+    <string name="image_search_page_unsupported">This source has no direct paging — only danbooru and booru accept a page number</string>
+    <string name="image_search_page_out_of_range">That page has nothing — the page number is past the last page, or you have reached the end (Safebooru does not report a total)</string>
 </resources>

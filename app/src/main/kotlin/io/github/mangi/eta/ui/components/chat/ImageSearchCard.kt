@@ -160,6 +160,13 @@ internal fun ImageSearchCard(id: String, searches: List<ToolActivityMessageUi>, 
                     "booru_failed" -> R.string.image_search_booru_failed
                     "booru_empty" -> R.string.image_search_booru_empty
                     "web_empty" -> R.string.image_search_empty
+                    // 下面五个以前没有分支，全部落到 else：参数非法被说成「没有匹配的图片」、
+                    // 网页兜底失败被说成「搜图失败」，用户与模型都拿不到可执行的线索。
+                    "invalid" -> R.string.image_search_invalid
+                    "web_failed" -> R.string.image_search_web_failed
+                    "page_requires_source" -> R.string.image_search_page_requires_source
+                    "page_unsupported_for_source" -> R.string.image_search_page_unsupported
+                    "page_out_of_range" -> R.string.image_search_page_out_of_range
                     else -> if (results.isNotEmpty()) R.string.image_search_empty else R.string.image_search_failed
                 }
                 val uriHandler = LocalUriHandler.current
