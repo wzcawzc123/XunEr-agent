@@ -411,22 +411,22 @@ internal class AgentLoop(
                     // L0 入口压缩：结果在进历史前就瘦身，不改写已有消息 → 前缀缓存零影响。
                     // 埋点：压缩发生时记录前后长度。没有它就无法证明这个功能实际触发过、省了多少。
                     val raw = outcome.result.content
-                    val compacted = if (outcome.call.name in MEMORY_READ_RESULT_TOOLS) {
-                        raw
-                    } else {
-                        AgentToolOutputCompactor.compact(raw)
-                    }
+                    val exempt = outcome.call.name in MEMORY_READ_RESULT_TOOLS
+                    val compacted = if (exempt) raw else AgentToolOutputCompactor.compact(raw)
                     if (compacted.length != raw.length) {
                         AndroidAgentLogger.info(
                             "l0_compact tool=${outcome.call.name} ${raw.length}->${compacted.length}",
                         )
-                    } else if (raw.length > AgentToolOutputCompactor.SOFT_LIMIT_CHARS) {
+                    } else if (!exempt && raw.length > AgentToolOutputCompactor.SOFT_LIMIT_CHARS) {
                         // 超过文本阈值却原样放行 = 走了结构化通道。
                         // 没有这条埋点，日志里「没有 l0_compact」既可能是「阈值够用」也可能是
                         // 「这次刚好没超」，装机后无从判断 32K 这个阈值到底够不够。
-                        AndroidAgentLogger.debug {
-                            "l0_pass tool=${outcome.call.name} len=${raw.length}"
-                        }
+                        // 豁免工具（memory_get）不算结构化放行，单独排除，否则这条日志会污染验收判断。
+                        // 与 l0_compact 同级用 info：JVM 单测里 android.util.Log.d 未 mock 会抛异常，
+                        // debug 级别会让 AgentLoop 的调用方直接失败。
+                        AndroidAgentLogger.info(
+                            "l0_pass tool=${outcome.call.name} len=${raw.length}",
+                        )
                     }
                     val finalContent = if (index == usageTargetIndex && usageGauge != null) {
                         compacted + "\n\n" + usageGauge
