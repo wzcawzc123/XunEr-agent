@@ -28,11 +28,40 @@ internal data class ImageSearchResult(
     val danbooruStatus: String? = null,
     val notice: String? = null,
     val otherSourcesUrl: String? = null,
+    /** command 预算裁剪后为 true：works 只保留前若干条。 */
+    val worksTruncated: Boolean = false,
+    /** 裁剪前的作品条数；仅在裁剪发生时有意义。 */
+    val totalWorks: Int = 0,
 ) {
-    fun encode(): String = Json.encodeToString(this)
+    /**
+     * 编码进 command 供卡片渲染。
+     *
+     * 与 HavenSearchResult 同一道防线：command 过 IPC 会被按字符裁到 16000，裁断的 JSON 让
+     * `decode` 必然失败、卡片整批静默消失。当前 24 张约 12K 尚在安全区，但余量只有 4K——
+     * 以后加字段、扩 `max_results` 或拉长缩略图直链都会无声踩中，所以这里提前守住。
+     */
+    fun encode(): String {
+        val full = Json.encodeToString(this)
+        if (full.length <= MAX_COMMAND_ENCODE_CHARS) return full
+        var keep = works.size
+        while (keep > 0) {
+            keep -= maxOf(1, keep / 4)
+            val encoded = Json.encodeToString(
+                copy(works = works.take(keep), worksTruncated = true, totalWorks = works.size),
+            )
+            if (encoded.length <= MAX_COMMAND_ENCODE_CHARS) return encoded
+        }
+        return Json.encodeToString(copy(works = emptyList(), worksTruncated = true, totalWorks = works.size))
+    }
 
     companion object {
-        fun decode(raw: String?): ImageSearchResult? = raw?.takeIf { it.length <= 24_000 }?.let {
+        /** decode 的长度门禁，保持原值：收紧会让历史会话里已存的 command 解析不出来。 */
+        const val MAX_COMMAND_CHARS = 24_000
+
+        /** encode 的预算，必须低于 IPC 的 16000 裁剪线，否则这道防线形同虚设。 */
+        const val MAX_COMMAND_ENCODE_CHARS = 15_000
+
+        fun decode(raw: String?): ImageSearchResult? = raw?.takeIf { it.length <= MAX_COMMAND_CHARS }?.let {
             runCatching { Json.decodeFromString<ImageSearchResult>(it) }.getOrNull()
         }
     }

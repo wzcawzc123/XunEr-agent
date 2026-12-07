@@ -32,12 +32,44 @@ internal data class HavenSearchResult(
     val items: List<HavenItem> = emptyList(),
     /** invalid / failed / empty / unavailable；null 表示本次有结果。 */
     val notice: String? = null,
+    /** command 预算裁剪后为 true：items 只保留前若干条，卡片据此提示「共 N 条」。 */
+    val itemsTruncated: Boolean = false,
+    /** 上游返回的条数（裁剪前）；仅在裁剪发生时有意义，用于卡片提示与排查。 */
+    val totalItems: Int = 0,
 ) {
-    fun encode(): String = json.encodeToString(this)
+    /**
+     * 编码进 command 供卡片渲染。
+     *
+     * **必须自己守住长度**：command 过 IPC 时会被 `boundedText(MAX_DRAIN_CONTENT_CHARS)` 按字符裁到
+     * 16000，裁断的 JSON 让 `decode` 必然失败，卡片整批静默消失——用户看到「没有结果」，
+     * 而模型 content 里明明有几十上百条。所以这里超预算时按条数收敛，保证交出去的始终是完整 JSON。
+     */
+    fun encode(): String {
+        val full = json.encodeToString(this)
+        if (full.length <= MAX_COMMAND_ENCODE_CHARS) return full
+        var keep = items.size
+        while (keep > 0) {
+            keep -= maxOf(1, keep / 4)
+            val encoded = json.encodeToString(
+                copy(items = items.take(keep), itemsTruncated = true, totalItems = items.size),
+            )
+            if (encoded.length <= MAX_COMMAND_ENCODE_CHARS) return encoded
+        }
+        return json.encodeToString(copy(items = emptyList(), itemsTruncated = true, totalItems = items.size))
+    }
 
     companion object {
-        /** 与 ImageSearch 同量级的上限：command 里只存元信息，不存图片本体。 */
+        /**
+         * decode 的长度门禁，保持 24000 不变：历史会话里存着旧版编码的 command，
+         * 收紧门禁会让旧卡片的解析结果凭空消失。
+         */
         const val MAX_COMMAND_CHARS = 24_000
+
+        /**
+         * encode 的预算，必须**低于** IPC 的 16000 裁剪线（留 1000 余量给编码抖动），
+         * 否则这条防线形同虚设。两条上限各写各的是本 bug 的根因，注释写在这里防止再被"对齐"回去。
+         */
+        const val MAX_COMMAND_ENCODE_CHARS = 15_000
 
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -178,6 +210,7 @@ internal object HavenSearch {
             endPage = root.optInt("endPage", 1).coerceAtLeast(1),
             hasNextPage = root.optBoolean("hasNextPage", false),
             items = items,
+            totalItems = items.size,
         )
     }
 
@@ -215,6 +248,12 @@ internal object HavenSearch {
             }
         if (response.status != 200) {
             return failure(query, "failed", "接口返回 HTTP ${response.status}，请稍后重试")
+        }
+        // 与 Danbooru / ImageSearch / 通用网页工具保持一致：响应被大小上限截断时必须显式失败。
+        // 否则残缺 JSON 要么解析失败被笼统报成「接口不可用」，要么侥幸解析成功给出不完整的条数，
+        // 两种都会让模型把「被截断」误当成「这个关键词只有这么多」。
+        if (response.truncated) {
+            return failure(query, "unavailable", "接口响应超过大小限制，请减少 pages 或改用更靠后的页码后重试")
         }
         val parsed = parseSearchBody(String(response.bytes, Charsets.UTF_8))
             ?: return failure(query, "unavailable", "接口响应格式异常，暂时无法展示结果")
