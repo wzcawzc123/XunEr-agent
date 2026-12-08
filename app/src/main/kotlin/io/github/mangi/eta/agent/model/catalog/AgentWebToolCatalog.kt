@@ -27,7 +27,11 @@ internal object AgentWebToolCatalog {
                 .put("subject_type", JSONObject().put("type", "string").put("enum", JSONArray(listOf("acg_character", "general")))
                     .put("description", "目标是动漫、漫画或游戏里的虚构角色时填 acg_character，包括仅按角色名搜图。目标含义不确定或属于现实事物时填 general。"))
                 .put("pixiv_query", text("可选，适合 Pixiv 的常用角色标签，如フータオ、初音ミク。", PixivSearch.MAX_QUERY_LENGTH))
-                .put("booru_query", text("可选，Safebooru 与 Danbooru 共用的英文标签（source=booru 或 danbooru 都读这个字段），形如 raiden_shogun、kafka_(honkai:_star_rail)、shorekeeper_(wuthering_waves)；只认英文下划线写法，不认中文或日文。", PixivSearch.MAX_QUERY_LENGTH))
+                .put("booru_query", text("可选，Safebooru 与 Danbooru 共用的英文标签（source=booru 或 danbooru 都读这个字段），形如 raiden_shogun、kafka_(honkai:_star_rail)、shorekeeper_(wuthering_waves)；只认英文下划线写法，不认中文或日文。" +
+                    "Danbooru 还支持在标签后追加排序：order:score（按评分）、order:favcount（按收藏数）、order:random（随机）。" +
+                    "默认按最新上传，头部多是当天新图、社区评分很低；用户说「最好看的」「最热门的」「高质量的」「评价高的」时追加 order:favcount——" +
+                    "实测同一标签下默认排序头部 score 约 9，order:score 头部 1643，差 183 倍，是两批完全不同的图。" +
+                    "排序仅 source=danbooru 有效（Safebooru 不支持），且该标签会原样进入查询，不要重复传。", PixivSearch.MAX_QUERY_LENGTH))
                 .put("rating", JSONObject().put("type", "string")
                     .put("enum", JSONArray(listOf("general", "sensitive", "explicit", "all")))
                     .put("description", "仅 source=danbooru 有效：general 全年龄（默认）、sensitive 敏感、explicit R-18、all 不限。用户没明确要 R-18 时不要传 explicit。"))
