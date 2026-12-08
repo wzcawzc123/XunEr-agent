@@ -1,7 +1,11 @@
 package io.github.mangi.eta.agent.model.catalog
 
+import io.github.mangi.eta.agent.web.AdultEmbedSource
+import io.github.mangi.eta.agent.web.HAVEN_SOURCE_AUTO
+import io.github.mangi.eta.agent.web.HentaiHavenSource
 import io.github.mangi.eta.agent.web.HavenSearch
 import io.github.mangi.eta.agent.web.ImageSearch
+import io.github.mangi.eta.agent.web.PerverzijaSource
 import io.github.mangi.eta.agent.web.PixivSearch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -52,18 +56,33 @@ internal object AgentWebToolCatalog {
         // 描述刻意写窄（点名站点 + 触发条件），避免模型在无关话题上主动调用。
         tools.put(AgentToolSchema.function(
             name = HavenSearch.TOOL_NAME,
-            description = "检索 HentaiHaven 影片库（成人向站点），返回封面、标题与作品页链接，结果会渲染成可点击的卡片。" +
+            description = "检索成人影片（多源聚合），返回封面、标题与可点击的作品或播放页链接，结果会渲染成卡片。" +
                 "只在用户明确要看、要找这类影片时调用；不要为了「可能有视频」而在无关话题上主动调用。" +
-                "站内标题基本是日文罗马音或英文，纯中文关键词经常搜不到东西——用英文或罗马音（如 sister、onee、milf）更容易命中。" +
-                "翻页：同一个关键词要更多结果时传 page=2、page=3 继续往后翻，不要换关键词重搜（换词等于换结果集，会重复或漏掉）；" +
-                "pages 是从 page 起连续合并的页数（1~5），只在一次要多页时才传。" +
-                "回答「能不能翻页 / 翻到哪了 / 还有没有」时，只能依据实际调用返回的 page、end_page、has_next，" +
+                "source 取值：auto（默认，先查能直接播放的 AdultEmbed，结果不足 3 条时用资料更全的 Perverzija 补量）、" +
+                "adultembed（只查可播放源）、perverzija（只查资料库，量最大但不保证能播放）。" +
+                "结果里的 playable 表示点进去能否直接播放；为 false 时如实告诉用户这只是资料页，不要承诺「点开就能看」。" +
+                "标题多为英文，纯中文关键词常常搜不到——用英文词（如 sister、milf、massage）更容易命中。" +
+                "翻页：同一个关键词要更多结果时传 page=2、page=3 继续往后翻，不要换关键词重搜（换词等于换结果集，会重复或漏掉）。" +
+                "回答「能不能翻页 / 翻到哪了 / 还有没有」时，只能依据实际调用返回的 page、has_next，" +
                 "不要凭印象声称自己翻过某一页——没有真的调用就不要说翻了。" +
-                "默认取 1 页（40 条）；卡片本身会展示封面，不要为了核对结果去抓原始页面或下载图片。",
+                "读结果时注意 adultembed_status / perverzija_status：failed 是该源连不上（网络或服务端问题），" +
+                "empty 才是这个词真的没结果，两者不能混为一谈。" +
+                "Perverzija 有每分钟 120 次的限流，同一轮不要连发超过 5 次查询。" +
+                "卡片本身会展示封面，不要为了核对结果去抓原始页面或下载图片。",
             parameters = JSONObject().put("type", "object").put("properties", JSONObject()
-                .put("q", text("检索词，按标题、系列名匹配，中英文均可。", HavenSearch.MAX_QUERY_LENGTH))
+                .put("q", text("检索词，按标题匹配，英文词更容易命中。", HavenSearch.MAX_QUERY_LENGTH))
+                .put("source", JSONObject().put("type", "string")
+                    .put("enum", JSONArray(listOf(
+                        HAVEN_SOURCE_AUTO,
+                        AdultEmbedSource.id,
+                        PerverzijaSource.id,
+                        HentaiHavenSource.id,
+                    )))
+                    .put("description", "默认 auto：先查可播放的 AdultEmbed，不足 3 条用 Perverzija 补量。" +
+                        "只要能直接看的用 adultembed；只想查资料（演员、片商、年份最全）用 perverzija；" +
+                        "haven 是老站点源，目前服务端已下线，只在用户明确要求试它时才用。"))
                 .put("page", integer("从 1 开始的页码，默认 1。用户说「下一页」时在上一页基础上加一。", 1, HavenSearch.MAX_PAGE))
-                .put("pages", integer("从 page 起连续合并的页数，默认 1（每页 40 条），上限 5。只有用户要「多来点」时才需要调大。", 1, HavenSearch.MAX_PAGES)))
+                .put("per_page", integer("每页条数，默认 24，上限 50。", 1, HavenSearch.MAX_PER_PAGE)))
                 .put("required", JSONArray().put("q"))
                 .put("additionalProperties", false),
         ))

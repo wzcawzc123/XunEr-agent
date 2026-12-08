@@ -1,7 +1,9 @@
 package io.github.mangi.eta.ui.components.chat
 
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.web.HavenSearchResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -59,5 +61,40 @@ class HavenSearchStatusTest {
             R.string.haven_search_failed,
             havenSearchStatusResId(notice = "something_new", toolFailed = false, hasResults = false),
         )
+    }
+
+    @Test
+    fun sourceStatusLine_listsOnlyQueriedSources() {
+        // 单源查询：只显示那一个
+        assertEquals(
+            "AdultEmbed 有结果",
+            HavenSearchResult(adultembedStatus = "ok").sourceStatusLine(),
+        )
+        // auto 两源都查了：都显示，且失败与空能分开
+        assertEquals(
+            "AdultEmbed 连不上 · Perverzija 无结果",
+            HavenSearchResult(adultembedStatus = "failed", perverzijaStatus = "empty").sourceStatusLine(),
+        )
+        // 三个都查（含显式 haven）
+        assertEquals(
+            "AdultEmbed 有结果 · Perverzija 无结果 · Haven 不可用",
+            HavenSearchResult(
+                adultembedStatus = "ok",
+                perverzijaStatus = "empty",
+                havenStatus = "unavailable",
+            ).sourceStatusLine(),
+        )
+        // 未查询任何源：不显示这一行
+        assertNull(HavenSearchResult().sourceStatusLine())
+    }
+
+    @Test
+    fun statusLabel_mapsAllStableValues() {
+        assertEquals("有结果", statusLabel("ok"))
+        assertEquals("无结果", statusLabel("empty"))
+        assertEquals("连不上", statusLabel("failed"))
+        assertEquals("不可用", statusLabel("unavailable"))
+        // 未知值原样返回，不吞掉（便于以后加状态时暴露问题）
+        assertEquals("weird", statusLabel("weird"))
     }
 }

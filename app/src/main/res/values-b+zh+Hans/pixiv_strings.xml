@@ -48,5 +48,7 @@
     <string name="haven_search_more">再显示 %1$d 条</string>
     <string name="haven_search_less">收起</string>
     <string name="haven_search_untrusted">外部结果</string>
-    <string name="haven_search_en">EN</string>
+    <string name="haven_search_cn">中</string>
+    <string name="haven_search_meta_only">仅资料</string>
+    <string name="haven_search_meta_hint">资料来源，可能无法直接播放</string>
 </resources>

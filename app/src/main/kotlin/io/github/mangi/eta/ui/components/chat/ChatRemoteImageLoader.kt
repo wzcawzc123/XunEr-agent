@@ -169,10 +169,24 @@ internal object ChatRemoteImageLoader {
      * SSRF 面不变：host 已在 [io.github.mangi.eta.agent.web.HavenSearch] 侧白名单，
      * 这里再挡一次，只接受该图床主机名。
      */
-    suspend fun havenThumbnail(rawUrl: String): ImageBitmap? {
+    /**
+     * 成人影片源的缩略图（haven / AdultEmbed / Perverzija）。
+     *
+     * 三个图床的共同点：直连不可达（haven 与 Perverzija 实测 TLS reset / 超时），
+     * 必须走带系统代理的 [fetch]，不能用 [fetchPreviewBytes] 的 `Proxy.NO_PROXY` 直连，
+     * 否则卡片上永远只有破图图标。
+     *
+     * SSRF 面不变：三处主机名都已在 HavenSearch 侧白名单，这里再校验一次，
+     * 白名单之外的 URL 直接返回 null，不会经代理访问任意地址。
+     */
+    suspend fun pornThumbnail(rawUrl: String): ImageBitmap? {
         val url = publicUrl(rawUrl) ?: return null
-        if (!url.host.equals("img.hentaihaven.xxx", ignoreCase = true)) return null
-        return preview("haven:$rawUrl") { fetch(url, 2 * 1024 * 1024, imageOnly = true) }
+        val host = url.host.lowercase()
+        val allowed = host == "img.hentaihaven.xxx" ||
+            host == "adultembed.com" ||
+            host == "tube.perverzija.com"
+        if (!allowed) return null
+        return preview("porn:$rawUrl") { fetch(url, 2 * 1024 * 1024, imageOnly = true) }
     }
 
     suspend fun pixivThumbnail(rawUrl: String): ImageBitmap? {
