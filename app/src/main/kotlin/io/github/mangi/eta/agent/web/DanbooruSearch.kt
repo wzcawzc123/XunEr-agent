@@ -152,6 +152,15 @@ internal object DanbooruSearch {
         return JSONObject(body).optJSONObject("counts")?.optInt("posts", 0) ?: 0
     }
 
+    /**
+     * 单测入口：把 private 的 [parse] 暴露成 internal，让 ImageSearchPopularityTest 能在不联网的
+     * 前提下断言字段映射（尤其是新增的 score / fav_count）。
+     *
+     * 不加 `@VisibleForTesting` 依赖（项目未引入 annotations 库），靠 internal + 命名说明意图。
+     */
+    internal fun parseForTest(array: JSONArray, limit: Int, searchTag: String): List<ImageSearchWork> =
+        parse(array, limit, searchTag)
+
     private fun parse(array: JSONArray, limit: Int, searchTag: String): List<ImageSearchWork> = buildList {
         for (index in 0 until array.length()) {
             if (size >= limit) break
@@ -177,6 +186,11 @@ internal object DanbooruSearch {
                     sourceUrl = "https://danbooru.donmai.us/posts/$postId",
                     license = null,
                     originalUrl = original,
+                    // 实测确认（2026-12-07，真机响应）：score / fav_count 都是顶层整数字段。
+                    // 默认排序下新图只有个位数分（实测 score=9），order:score 下头部有 1643 分——
+                    // 差 183 倍，所以这两个值对「挑好图」的信息量远大于返回顺序本身。
+                    score = post.optInt("score"),
+                    favCount = post.optInt("fav_count"),
                 ),
             )
         }

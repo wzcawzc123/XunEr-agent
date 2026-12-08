@@ -80,6 +80,15 @@ internal data class ImageSearchWork(
     val license: String? = null,
     /** 原图直链：Commons 搜索时可直接取到；Pixiv 为空，保存原图时按 artwork id 现查。 */
     val originalUrl: String? = null,
+    /**
+     * 社区评分净分（赞 - 踩）。目前只有 Danbooru 提供，其余源恒为 0。
+     *
+     * 0 同时表示「该源没有这个数据」和「真的是 0 分」，卡片按 [hasPopularity] 判定是否展示，
+     * 避免给 Safebooru / Commons 这些没有评分的源凭空显示一个 ♥ 0。
+     */
+    val score: Int = 0,
+    /** 收藏数。比 [score] 更能反映受欢迎程度（不受刷踩影响）。同样只有 Danbooru 提供。 */
+    val favCount: Int = 0,
 ) {
     // Missing source URLs identify Pixiv works saved before generic search was introduced.
     val isPixiv: Boolean get() = sourceUrl == null
@@ -101,6 +110,16 @@ internal data class ImageSearchWork(
 
     val artworkUrl: String get() = sourceUrl ?: "https://www.pixiv.net/artworks/$id"
     val aspectRatio: Float? get() = if (width > 0 && height > 0) width.toFloat() / height else null
+
+    /**
+     * 是否有可展示的热度数据。
+     *
+     * 不能用 `favCount > 0` 单独判断：真有一张 0 收藏的图，那也该显示 0。
+     * 但当前 [score] / [favCount] 的默认值就是 0，无法区分「没数据」和「数据为 0」，
+     * 所以这里退一步用「任一非 0」判定——牺牲掉「真实 0 分」的展示，换取
+     * Safebooru / Commons / Pixiv 不凭空显示一个 ♥ 0。
+     */
+    val hasPopularity: Boolean get() = favCount > 0 || score > 0
 }
 
 /** 图源标识。与 [ImageSearchWork.id] 的前缀一一对应。 */
@@ -828,7 +847,15 @@ internal object ImageSearch {
             .put("works", JSONArray().apply {
                 result.works.forEach { item ->
                     put(JSONObject().put("title", item.title).put("artist", item.artist).put("url", item.artworkUrl)
-                        .put("source", sourceLabel(item.id)))
+                        .put("source", sourceLabel(item.id))
+                        // 只在真有数据时才写 fav/score：给没有评分的源（Safebooru/Commons/Pixiv）
+                        // 塞一个 fav=0，模型会误读成「这张没人喜欢」而不是「这个源没有评分」。
+                        .apply {
+                            if (item.hasPopularity) {
+                                put("fav", item.favCount)
+                                put("score", item.score)
+                            }
+                        })
                 }
             })
             .put("results", JSONArray().apply {
