@@ -370,7 +370,7 @@ internal fun ChatMessageItem(
             )
             // HentaiHaven 检索结果：按 toolName 分发，不走 ImageDisplayPayload，
             // 因此不会与图片负载互相误判（两者共用 ToolFinished.command 通道）。
-            message.toolName == HavenSearch.TOOL_NAME -> HavenSearchCard(
+            HavenSearch.isTool(message.toolName) -> HavenSearchCard(
                 id = message.id,
                 searches = listOf(message),
                 modifier = modifier,

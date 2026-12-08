@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.WebAsset
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.ui.graphics.vector.ImageVector
+import io.github.mangi.eta.agent.web.HavenSearch
 
 internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "observe", "observe_screen" -> Icons.Rounded.DocumentScanner
@@ -98,7 +99,7 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "open_system_panel" -> Icons.Rounded.WebAsset
     "read_image", "read_images" -> Icons.Rounded.Image
     "image_search", "pixiv_search" -> Icons.Rounded.TravelExplore
-    "haven_search" -> Icons.Rounded.Movie
+    HavenSearch.TOOL_NAME, HavenSearch.LEGACY_TOOL_NAME -> Icons.Rounded.Movie
     "skills_list", "skills_read", "skills_read_resource",
     "skills_list_curated", "skills_inspect_github", "skills_install_from_github",
         -> Icons.Rounded.Extension

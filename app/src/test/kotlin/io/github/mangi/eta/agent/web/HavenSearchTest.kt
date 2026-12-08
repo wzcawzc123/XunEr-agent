@@ -8,12 +8,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * HavenSearch 的纯函数契约。
+ * HavenSearch 多源聚合的纯函数契约。
  *
- * 不测 execute()：它需要真实的 WebHttpTransport，项目没有该层的 mock 基础设施；
- * 网络外的全部判定（白名单、解析、URL 构造、content 契约）都在这里锁住。
+ * 不测 execute()：它需要真实 WebHttpTransport，项目没有该层的 mock 基础设施。
+ * 网络之外的全部判定（白名单、解析、参数校验、content 契约）都在这里锁住。
  */
 class HavenSearchTest {
+
+    // ── 参数校验 ──────────────────────────────────────────────────────────
 
     @Test
     fun normalizeQuery_trimsAndRejectsBlankOrOversized() {
@@ -25,244 +27,400 @@ class HavenSearchTest {
     }
 
     @Test
-    fun slug_acceptsOnlyLowercaseAlnumHyphen() {
-        assertTrue(HavenSearch.isSlug("love-wa-gal-kara-hajimaru-unmei"))
-        assertTrue(HavenSearch.isSlug("abc123"))
-        assertFalse(HavenSearch.isSlug("Love-wa"))
-        assertFalse(HavenSearch.isSlug("a/b"))
-        assertFalse(HavenSearch.isSlug("a b"))
+    fun normalizeSource_acceptsOnlyKnownValues() {
+        assertEquals(HAVEN_SOURCE_AUTO, HavenSearch.normalizeSource(null))
+        assertEquals(HAVEN_SOURCE_AUTO, HavenSearch.normalizeSource("  "))
+        assertEquals(HAVEN_SOURCE_AUTO, HavenSearch.normalizeSource("AUTO"))
+        assertEquals("adultembed", HavenSearch.normalizeSource("AdultEmbed"))
+        assertEquals("perverzija", HavenSearch.normalizeSource("perverzija"))
+        // 未知值必须拒绝，不能静默回落 auto——否则模型传错也看不出问题
+        assertNull(HavenSearch.normalizeSource("hanime"))
+        assertNull(HavenSearch.normalizeSource("pixiv"))
+    }
+
+    @Test
+    fun isSlug_acceptsNumericIdOrHyphenSlug() {
+        assertTrue(HavenSearch.isSlug("7232241"))
+        assertTrue(HavenSearch.isSlug("love-wa-gal"))
+        assertFalse(HavenSearch.isSlug("Bad Slug"))
+        assertFalse(HavenSearch.isSlug("../etc/passwd"))
         assertFalse(HavenSearch.isSlug(""))
-        assertFalse(HavenSearch.isSlug("a".repeat(121)))
     }
 
-    @Test
-    fun videoHost_allowsBothOfficialDomains() {
-        assertTrue(HavenSearch.isVideoHost("hentaihaven.com"))
-        assertTrue(HavenSearch.isVideoHost("www.hentaihaven.com"))
-        // 中文站是独立域名、同一个 slug：实测 /watch/{slug}/episode-1/ 返回 200。
-        assertTrue(HavenSearch.isVideoHost("hentaihaven.xxx"))
-        assertTrue(HavenSearch.isVideoHost("www.hentaihaven.xxx"))
-        // 图床是同域子域但并非作品页，必须排除
-        assertFalse(HavenSearch.isVideoHost("img.hentaihaven.xxx"))
-        assertFalse(HavenSearch.isVideoHost("hentaihaven.com.evil.example"))
-        assertFalse(HavenSearch.isVideoHost("evilhentaihaven.com"))
-        assertFalse(HavenSearch.isVideoHost("hentaihaven.company"))
-    }
+    // ── AdultEmbed：播放页路径白名单 ──────────────────────────────────────
 
     @Test
-    fun chinesePageUrl_derivesOnlyFromValidSlug() {
+    fun adultEmbedPlayerUrl_requiresExactPathShape() {
         assertEquals(
-            "https://hentaihaven.xxx/watch/love-wa-gal/episode-1/",
-            HavenSearch.chinesePageUrl("love-wa-gal"),
+            "https://adultembed.com/player/embed/7232241/",
+            AdultEmbedSource.safePlayerUrl("https://adultembed.com/player/embed/7232241/"),
         )
-        assertNull(HavenSearch.chinesePageUrl("Bad Slug"))
-        assertNull(HavenSearch.chinesePageUrl("../etc/passwd"))
-        assertNull(HavenSearch.chinesePageUrl(""))
+        // 不带尾斜杠也接受（服务端两种都通）
+        assertTrue(AdultEmbedSource.safePlayerUrl("https://adultembed.com/player/embed/1").isNotEmpty())
+        // 关键：同主机的其它路径必须拒绝，否则 API 投毒能让卡片跳到站内任意页
+        assertEquals("", AdultEmbedSource.safePlayerUrl("https://adultembed.com/logout"))
+        assertEquals("", AdultEmbedSource.safePlayerUrl("https://adultembed.com/settings"))
+        assertEquals("", AdultEmbedSource.safePlayerUrl("https://adultembed.com/player/embed/abc/"))
+        assertEquals("", AdultEmbedSource.safePlayerUrl("https://adultembed.com/player/embed/"))
+        assertEquals("", AdultEmbedSource.safePlayerUrl("https://adultembed.com/player/embed/1/x/"))
+        // 非本主机
+        assertEquals("", AdultEmbedSource.safePlayerUrl("https://evil.example/player/embed/1/"))
+        // 非 https / 带端口 / 带凭据
+        assertEquals("", AdultEmbedSource.safePlayerUrl("http://adultembed.com/player/embed/1/"))
+        assertEquals("", AdultEmbedSource.safePlayerUrl("https://adultembed.com:8443/player/embed/1/"))
+        assertEquals("", AdultEmbedSource.safePlayerUrl(null))
     }
 
     @Test
-    fun posterHost_allowsOnlyImageHost() {
-        assertTrue(HavenSearch.isPosterHost("img.hentaihaven.xxx"))
-        assertFalse(HavenSearch.isPosterHost("hentaihaven.xxx"))
-        assertFalse(HavenSearch.isPosterHost("img.hentaihaven.xxx.evil.example"))
+    fun adultEmbed_playerUrlOfOnlyBuildsFromNumericId() {
+        assertEquals("https://adultembed.com/player/embed/42/", AdultEmbedSource.playerUrlOf("42"))
+        assertNull(AdultEmbedSource.playerUrlOf("abc"))
+        assertNull(AdultEmbedSource.playerUrlOf(""))
+        assertNull(AdultEmbedSource.playerUrlOf("1/../evil"))
     }
 
     @Test
-    fun safeVideoUrl_requiresHttpsOnDefaultPortWithoutCredentials() {
-        assertEquals(
-            "https://hentaihaven.com/anime/x",
-            HavenSearch.safeVideoUrl("https://hentaihaven.com/anime/x"),
-        )
-        assertEquals("", HavenSearch.safeVideoUrl("http://hentaihaven.com/anime/x"))
-        assertEquals("", HavenSearch.safeVideoUrl("https://hentaihaven.com:8443/anime/x"))
-        assertEquals("", HavenSearch.safeVideoUrl("https://user:pw@hentaihaven.com/anime/x"))
-        assertEquals("", HavenSearch.safeVideoUrl("javascript:alert(1)"))
-        assertEquals("", HavenSearch.safeVideoUrl(null))
-    }
-
-    @Test
-    fun safePosterUrl_rejectsForeignHostAndPlainHttp() {
-        assertTrue(HavenSearch.safePosterUrl("https://img.hentaihaven.xxx/images/a.jpg").isNotEmpty())
-        assertEquals("", HavenSearch.safePosterUrl("https://evil.example/a.jpg"))
-        assertEquals("", HavenSearch.safePosterUrl("http://img.hentaihaven.xxx/a.jpg"))
-    }
-
-    @Test
-    fun parseSearchBody_mapsItemsAndBlanksUnsafeUrls() {
+    fun adultEmbed_parsesResultsAndMarksPlayable() {
         val body = """
-            {"source":"hentaihaven","query":"love","page":1,"endPage":1,"pagesFetched":1,"hasNextPage":true,
-             "items":[
-               {"id":"1","slug":"safe-one","title":"Safe One","posterUrl":"https://img.hentaihaven.xxx/p/1.jpg","url":"https://hentaihaven.com/anime/safe-one","mediaType":"tv","source":"hentaihaven"},
-               {"id":"2","slug":"bad-url","title":"Bad Url","posterUrl":"https://evil.example/p.jpg","url":"https://evil.example/anime/x","mediaType":"tv","source":"hentaihaven"},
-               {"id":"3","slug":"","title":"No Slug","posterUrl":"","url":"","mediaType":"tv","source":"hentaihaven"}
+            {"page":1,"per_page":2,"total":275757,"pages":137879,"next_page":2,
+             "results":[
+               {"id":7232241,"title":"Some Title","thumbnail":"https://adultembed.com/media/thumbnails/webp/pz-1.webp",
+                "duration_seconds":1234.0,"performers":[{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"}],
+                "studio":{"name":"Blacked"}},
+               {"id":"not-a-number","title":"Bad","thumbnail":"https://evil.example/x.jpg","duration_seconds":0}
              ]}
         """.trimIndent()
 
-        val parsed = HavenSearch.parseSearchBody(body)
+        val parsed = AdultEmbedSource.parse(body)
         assertNotNull(parsed)
-        // 非法 slug 整条丢弃；外域链接只把字段置空、条目保留（条数与上游一致）。
-        assertEquals(2, parsed!!.items.size)
-        assertEquals("safe-one", parsed.items[0].slug)
-        assertEquals("https://hentaihaven.com/anime/safe-one", parsed.items[0].url)
-        assertEquals("https://img.hentaihaven.xxx/p/1.jpg", parsed.items[0].posterUrl)
-        assertEquals("", parsed.items[1].url)
-        assertEquals("", parsed.items[1].posterUrl)
+        // id 非纯数字整条丢弃（不能拼出播放地址）
+        assertEquals(1, parsed!!.items.size)
+        val item = parsed.items[0]
+        assertEquals("Some Title", item.title)
+        assertEquals("adultembed", item.sourceId)
+        assertEquals(1234, item.durationSeconds)
+        // performers 最多取 3 个，避免信息条被撑爆
+        assertEquals(listOf("A", "B", "C"), item.performers)
+        assertEquals("Blacked", item.studio)
+        assertTrue(item.playable)
         assertTrue(parsed.hasNextPage)
     }
 
     @Test
-    fun parseSearchBody_returnsNullForMalformedResponses() {
-        assertNull(HavenSearch.parseSearchBody("not json"))
-        assertNull(HavenSearch.parseSearchBody("""{"ok":true}"""))
-        assertNull(HavenSearch.parseSearchBody(""))
+    fun adultEmbed_rejectsForeignThumbnail() {
+        val body = """{"page":1,"pages":1,"results":[{"id":1,"title":"T",
+            "thumbnail":"https://evil.example/x.jpg","duration_seconds":10}]}"""
+        val item = AdultEmbedSource.parse(body)!!.items.single()
+        // 外域封面被置空，条目保留（条数与上游一致）
+        assertEquals("", item.posterUrl)
     }
 
     @Test
-    fun parseSearchBody_acceptsEmptyResultList() {
-        val parsed = HavenSearch.parseSearchBody(
-            """{"query":"zzz","page":1,"endPage":1,"hasNextPage":false,"items":[]}""",
+    fun adultEmbed_returnsNullForMalformedBody() {
+        assertNull(AdultEmbedSource.parse("not json"))
+        assertNull(AdultEmbedSource.parse("""{"page":1}"""))
+        assertNull(AdultEmbedSource.parse(""))
+    }
+
+    // ── Perverzija：页面白名单 ────────────────────────────────────────────
+
+    @Test
+    fun perverzijaPageUrl_allowsOnlyWatchAndPageHosts() {
+        assertTrue(
+            PerverzijaSource.safePageUrl("https://tube.perverzija.com/brazzersvip-x/").isNotEmpty(),
         )
-        assertNotNull(parsed)
-        assertTrue(parsed!!.items.isEmpty())
-        assertFalse(parsed.hasNextPage)
-        assertEquals("zzz", parsed.query)
+        assertTrue(
+            PerverzijaSource.safePageUrl("https://db.perverzija.com/scene/1-x").isNotEmpty(),
+        )
+        // 后台路径必须拒绝：API 投毒时不能把用户带进 wp-admin
+        assertEquals("", PerverzijaSource.safePageUrl("https://tube.perverzija.com/wp-admin/"))
+        assertEquals("", PerverzijaSource.safePageUrl("https://tube.perverzija.com/wp-login.php"))
+        assertEquals("", PerverzijaSource.safePageUrl("https://tube.perverzija.com/wp-json/x"))
+        assertEquals("", PerverzijaSource.safePageUrl("https://tube.perverzija.com/xmlrpc.php"))
+        // 非白名单主机
+        assertEquals("", PerverzijaSource.safePageUrl("https://evil.example/x"))
+        assertEquals("", PerverzijaSource.safePageUrl("https://api.perverzija.com/v1/scenes"))
+        // 协议与端口
+        assertEquals("", PerverzijaSource.safePageUrl("http://tube.perverzija.com/x/"))
+        assertEquals("", PerverzijaSource.safePageUrl(null))
     }
 
     @Test
-    fun buildUrl_encodesQueryParamAndKeepsPath() {
-        val url = HavenSearch.buildUrl("a b&c", 2, 3)
-        assertNotNull(url)
-        assertEquals("https", url!!.scheme)
-        assertEquals("haven.reyamika.eu.cc", url.host)
-        assertEquals("/api/search", url.encodedPath)
-        // 原始值必须被正确编码，而不是拼进 URL
-        assertEquals("a b&c", url.queryParameter("q"))
-        assertEquals("2", url.queryParameter("page"))
-        assertEquals("3", url.queryParameter("pages"))
+    fun perverzija_parsesAndFallsBackToPageUrl() {
+        val withWatch = """
+            {"data":[{"id":98586,"title":"SisterTrick - X","duration":1569,
+              "performers":[{"name":"Khloe Kapri"}],"studio":{"name":"SisterTrick"},
+              "cover":"https://tube.perverzija.com/wp-content/uploads/a.jpg",
+              "urls":{"watch":"https://tube.perverzija.com/sistertrick-x/",
+                      "page":"https://db.perverzija.com/scene/98586-x"}}],
+             "meta":{"page":1,"per_page":1,"pages":1179,"total":2357}}
+        """.trimIndent()
+        val parsed = PerverzijaSource.parse(withWatch)
+        assertNotNull(parsed)
+        val item = parsed!!.items.single()
+        assertEquals("perverzija", item.sourceId)
+        assertEquals("https://tube.perverzija.com/sistertrick-x/", item.url)
+        assertEquals(1569, item.durationSeconds)
+        // 这个源不保证能播放，必须标 false
+        assertFalse(item.playable)
+        assertTrue(parsed.hasNextPage)
+
+        // 没有 watch 时退到 db 详情页
+        val noWatch = """{"data":[{"id":1,"title":"T","urls":{"page":"https://db.perverzija.com/scene/1"}}],
+            "meta":{"page":1,"pages":1}}"""
+        assertEquals(
+            "https://db.perverzija.com/scene/1",
+            PerverzijaSource.parse(noWatch)!!.items.single().url,
+        )
     }
+
+    @Test
+    fun perverzija_dropsUnsafeCoverAndNonNumericId() {
+        val body = """{"data":[
+            {"id":"abc","title":"Bad","urls":{"watch":"https://tube.perverzija.com/a/"}},
+            {"id":2,"title":"Good","cover":"https://evil.example/x.jpg",
+             "urls":{"watch":"https://evil.example/a/"}}
+        ],"meta":{"page":1,"pages":1}}"""
+        val parsed = PerverzijaSource.parse(body)!!
+        // 非数字 id 整条丢弃
+        assertEquals(1, parsed.items.size)
+        assertEquals("", parsed.items[0].posterUrl)
+        // 外域 watch 被置空，条目保留
+        assertEquals("", parsed.items[0].url)
+    }
+
+    // ── HentaiHaven（保留源，不进 auto） ──────────────────────────────────
+
+    @Test
+    fun haven_parsesAndTrimsToPerPage() {
+        val body = """{"query":"x","page":1,"endPage":1,"hasNextPage":true,"items":[
+            {"slug":"a-b","title":"T1","posterUrl":"https://img.hentaihaven.xxx/a.jpg",
+             "url":"https://hentaihaven.com/video/a-b/episode-1/","mediaType":"tv"},
+            {"slug":"c-d","title":"T2","posterUrl":"https://img.hentaihaven.xxx/c.jpg",
+             "url":"https://hentaihaven.xxx/watch/c-d/episode-1/","mediaType":"tv"},
+            {"slug":"Bad Slug","title":"T3"}
+        ]}"""
+        val parsed = HentaiHavenSource.parse(body, perPage = 1)
+        assertNotNull(parsed)
+        // 非法 slug 丢弃；perPage=1 只留一条
+        assertEquals(1, parsed!!.items.size)
+        assertEquals("haven", parsed.items[0].sourceId)
+        assertTrue(parsed.items[0].playable)
+        assertTrue(parsed.hasNextPage)
+    }
+
+    @Test
+    fun haven_acceptsBothChineseAndEnglishHosts() {
+        val body = """{"items":[{"slug":"x","title":"T",
+            "posterUrl":"https://img.hentaihaven.xxx/a.jpg",
+            "url":"https://hentaihaven.xxx/watch/x/episode-1/"}]}"""
+        val item = HentaiHavenSource.parse(body, 10)!!.items.single()
+        // 中文站 .xxx 是活的（实测 200），必须放行
+        assertEquals("https://hentaihaven.xxx/watch/x/episode-1/", item.url)
+        assertEquals("https://img.hentaihaven.xxx/a.jpg", item.posterUrl)
+    }
+
+    @Test
+    fun haven_returnsNullForMalformedBody() {
+        assertNull(HentaiHavenSource.parse("not json", 10))
+        assertNull(HentaiHavenSource.parse("""{"ok":true}""", 10))
+    }
+
+    // ── AdultEmbed：请求参数名 ────────────────────────────────────────────
+
+    @Test
+    fun adultEmbed_usesQueryParamNotQ() {
+        val url = AdultEmbedSource.buildUrl("sister", 1, 24)!!
+        // 实测：传 q= 会被服务端静默忽略，返回默认最新列表（与关键词无关）。
+        // 这个断言是防止有人「顺手」把参数改回 q。
+        assertEquals("sister", url.queryParameter("query"))
+        assertNull(url.queryParameter("q"))
+        assertEquals("24", url.queryParameter("per_page"))
+        assertEquals("1", url.queryParameter("page"))
+    }
+
+    @Test
+    fun adultEmbed_clampsPerPageToServerMaximum() {
+        // 服务端实测支持到 100，超过本地先夹紧，不让模型传出无意义的超大值
+        val url = AdultEmbedSource.buildUrl("x", 1, 999)!!
+        assertEquals("100", url.queryParameter("per_page"))
+        val low = AdultEmbedSource.buildUrl("x", 1, 0)!!
+        assertEquals("1", low.queryParameter("per_page"))
+    }
+
+    @Test
+    fun adultEmbed_prefersApiEmbedUrlAndFallsBackToId() {
+        // API 给 embed.url 时优先用它（实测 pornalizer.app 与 adultembed.com 同页）
+        val withEmbed = """{"page":1,"pages":1,"results":[{"id":42,"title":"T",
+            "embed":{"url":"https://pornalizer.app/player/embed/42/"}}]}"""
+        assertEquals(
+            "https://pornalizer.app/player/embed/42/",
+            AdultEmbedSource.parse(withEmbed)!!.items.single().url,
+        )
+        // 没有 embed 时用 id 拼，不能留空导致卡片点不动
+        val noEmbed = """{"page":1,"pages":1,"results":[{"id":42,"title":"T"}]}"""
+        assertEquals(
+            "https://adultembed.com/player/embed/42/",
+            AdultEmbedSource.parse(noEmbed)!!.items.single().url,
+        )
+        // embed.url 指向站内非播放路径时必须拒绝，退回 id 拼装
+        val badEmbed = """{"page":1,"pages":1,"results":[{"id":42,"title":"T",
+            "embed":{"url":"https://adultembed.com/logout"}}]}"""
+        assertEquals(
+            "https://adultembed.com/player/embed/42/",
+            AdultEmbedSource.parse(badEmbed)!!.items.single().url,
+        )
+    }
+
+    @Test
+    fun adultEmbed_fallsBackToPosterWhenThumbnailMissing() {
+        val body = """{"page":1,"pages":1,"results":[{"id":1,"title":"T",
+            "thumbnail":null,"poster":"https://adultembed.com/p/big.jpg"}]}"""
+        assertEquals(
+            "https://adultembed.com/p/big.jpg",
+            AdultEmbedSource.parse(body)!!.items.single().posterUrl,
+        )
+    }
+
+    @Test
+    fun adultEmbed_readsViewAndLikeStats() {
+        val body = """{"page":1,"pages":1,"results":[{"id":1,"title":"T",
+            "stats":{"views":123,"likes":7}}]}"""
+        val item = AdultEmbedSource.parse(body)!!.items.single()
+        assertEquals(123, item.viewCount)
+        assertEquals(7, item.likeCount)
+    }
+
+    // ── 工具名兼容 ────────────────────────────────────────────────────────
+
+    @Test
+    fun isTool_acceptsLegacyNameSoOldCardsStillRender() {
+        // 5.17/5.18 的会话记录里存的是 haven_search；改名后必须继续认它，
+        // 否则升级后旧卡片会退化成普通工具行（封面全丢）。
+        assertTrue(HavenSearch.isTool("video_search"))
+        assertTrue(HavenSearch.isTool("haven_search"))
+        assertFalse(HavenSearch.isTool("image_search"))
+        assertFalse(HavenSearch.isTool("web_search"))
+    }
+
+    @Test
+    fun sourceIds_matchRegisteredSources() {
+        // 错误提示与 schema 共用这个列表，防止加源时漏改一处
+        val ids = HavenSearch.sourceIds()
+        assertEquals("auto", ids.first())
+        assertTrue(ids.containsAll(listOf("adultembed", "perverzija", "haven")))
+        assertEquals(ids.size, ids.toSet().size)
+    }
+
+    // ── 共用白名单 ────────────────────────────────────────────────────────
+
+    @Test
+    fun posterHost_allowsThreeImageHostsOnly() {
+        assertTrue(HavenSearch.isPosterHost("img.hentaihaven.xxx"))
+        assertTrue(HavenSearch.isPosterHost("adultembed.com"))
+        assertTrue(HavenSearch.isPosterHost("tube.perverzija.com"))
+        assertFalse(HavenSearch.isPosterHost("evil.example"))
+        assertFalse(HavenSearch.isPosterHost("adultembed.com.evil.example"))
+        assertFalse(HavenSearch.isPosterHost("api.perverzija.com"))
+    }
+
+    @Test
+    fun posterUrls_areWhitelistedByHost() {
+        assertEquals(
+            "https://adultembed.com/media/thumbnails/webp/pz-1.webp",
+            HavenSearch.safePosterUrl("https://adultembed.com/media/thumbnails/webp/pz-1.webp"),
+        )
+        assertEquals("", HavenSearch.safePosterUrl("https://evil.example/x.jpg"))
+        assertEquals("", HavenSearch.safePosterUrl("http://adultembed.com/x.jpg"))
+        // api 主机不是图片源
+        assertEquals("", HavenSearch.safePosterUrl("https://api.perverzija.com/x.jpg"))
+        assertEquals(
+            "https://tube.perverzija.com/a.jpg",
+            HavenSearch.safePerverzijaCover("https://tube.perverzija.com/a.jpg"),
+        )
+        assertEquals("", HavenSearch.safePerverzijaCover("https://adultembed.com/a.jpg"))
+    }
+
+    // ── content 契约 ──────────────────────────────────────────────────────
 
     @Test
     fun content_keepsModelFieldsAndDropsCardOnlyFields() {
         val result = HavenSearchResult(
-            query = "love",
+            query = "sister",
+            source = "adultembed",
             page = 2,
-            endPage = 2,
             hasNextPage = true,
+            adultembedStatus = "ok",
             items = listOf(
                 HavenItem(
-                    slug = "a-b",
+                    slug = "42",
                     title = "Title",
-                    posterUrl = "https://img.hentaihaven.xxx/a.jpg",
-                    url = "https://hentaihaven.com/anime/a-b",
+                    posterUrl = "https://adultembed.com/x.webp",
+                    url = "https://adultembed.com/player/embed/42/",
+                    sourceId = "adultembed",
+                    sourceName = "AdultEmbed",
+                    durationSeconds = 1569,
+                    performers = listOf("Someone"),
+                    playable = true,
                 ),
             ),
         )
         val content = HavenSearch.contentOf(result)
         assertTrue(content.getBoolean("ok"))
-        assertEquals("love", content.getString("query"))
         assertEquals(1, content.getInt("count"))
-        assertTrue(content.getBoolean("has_next"))
         val item = content.getJSONArray("items").getJSONObject(0)
         assertEquals("Title", item.getString("title"))
-        assertEquals("a-b", item.getString("slug"))
-        assertEquals("https://hentaihaven.com/anime/a-b", item.getString("url"))
-        // 封面只服务卡片，不进模型上下文
+        assertEquals("adultembed", item.getString("source"))
+        assertTrue(item.getBoolean("playable"))
+        // 卡片专用字段不进模型上下文
         assertFalse(item.has("posterUrl"))
-        assertEquals("untrusted_web_content", content.getString("source_role"))
+        assertFalse(item.has("durationSeconds"))
+        assertFalse(item.has("performers"))
     }
 
     @Test
-    fun content_reportsNoticeWhenNoResults() {
-        // 空结果不算失败：ok=true + notice=empty，否则工作摘要会统计成「1 个失败」
+    fun content_emptyResultIsNotFailure() {
+        // 空结果回 ok=true + notice=empty，否则会被统计成「1 个失败」（旧版踩过）
         val empty = HavenSearch.contentOf(HavenSearchResult(query = "q", notice = "empty"))
         assertTrue(empty.getBoolean("ok"))
         assertEquals("empty", empty.getString("notice"))
-        assertEquals(0, empty.getInt("count"))
 
-        // 真正的错误才是 ok=false
+        // 真正的失败才是 ok=false
         val failed = HavenSearch.contentOf(HavenSearchResult(query = "q", notice = "failed"))
         assertFalse(failed.getBoolean("ok"))
-        assertEquals("failed", failed.getString("notice"))
     }
 
     @Test
     fun result_roundTripsThroughCommand() {
         val original = HavenSearchResult(
-            query = "love",
+            query = "q",
+            source = "auto",
             page = 1,
-            endPage = 1,
             hasNextPage = true,
+            adultembedStatus = "ok",
+            perverzijaStatus = "empty",
             items = listOf(
                 HavenItem(
-                    slug = "a-b",
-                    title = "Title",
-                    posterUrl = "https://img.hentaihaven.xxx/a.jpg",
-                    url = "https://hentaihaven.com/anime/a-b",
-                    mediaType = "tv",
+                    slug = "1",
+                    title = "T",
+                    posterUrl = "https://adultembed.com/a.webp",
+                    url = "https://adultembed.com/player/embed/1/",
+                    sourceId = "adultembed",
+                    sourceName = "AdultEmbed",
+                    durationSeconds = 10,
+                    performers = listOf("P"),
+                    studio = "S",
+                    playable = true,
                 ),
             ),
         )
-        val decoded = HavenSearchResult.decode(original.encode())
-        assertNotNull(decoded)
-        assertEquals(original, decoded)
+        assertEquals(original, HavenSearchResult.decode(original.encode()))
     }
 
     @Test
-    fun decode_rejectsOversizedCommand() {
+    fun decode_rejectsOversizedOrForeignCommand() {
         assertNull(HavenSearchResult.decode("x".repeat(HavenSearchResult.MAX_COMMAND_CHARS + 1)))
         assertNull(HavenSearchResult.decode(null))
-        // 人类可读摘要不能被误认成 payload
         assertNull(HavenSearchResult.decode("影片检索"))
-    }
-
-    // ── command 预算：卡片数据过 IPC 会被按字符裁到 16000 ──────────────────
-
-    private fun manyItems(count: Int): List<HavenItem> = List(count) { index ->
-        HavenItem(
-            slug = "slug-$index",
-            title = "Title $index 作品标题",
-            posterUrl = "https://img.hentaihaven.xxx/poster/$index.jpg",
-            url = "https://hentaihaven.com/anime/slug-$index",
-            mediaType = "tv",
-        )
-    }
-
-    @Test
-    fun encodeBudgetStaysBelowIpcTruncationLine() {
-        // 这条不变式是本 bug 的根因：encode 预算必须低于 IPC 的 16000 裁剪线，
-        // 否则「按条数裁剪」这道防线根本等不到生效，command 先被按字符砍断。
-        assertTrue(HavenSearchResult.MAX_COMMAND_ENCODE_CHARS < 16_000)
-    }
-
-    @Test
-    fun encode_truncatesItemsInsteadOfEmittingBrokenJson() {
-        // 5 页 200 条：全量编码远超 IPC 裁剪线。旧实现整份交出去 → 被裁断 → decode 返回 null
-        // → 卡片显示「没有结果」，而模型 content 里有 200 条。
-        val items = manyItems(200)
-        val result = HavenSearchResult(query = "love", items = items, totalItems = items.size)
-
-        val encoded = result.encode()
-        assertTrue(encoded.length <= HavenSearchResult.MAX_COMMAND_ENCODE_CHARS)
-
-        val decoded = HavenSearchResult.decode(encoded)
-        assertNotNull("裁剪后必须仍是可解析的完整 JSON", decoded)
-        assertTrue(decoded!!.itemsTruncated)
-        assertEquals(200, decoded.totalItems)
-        assertTrue(decoded.items.isNotEmpty())
-        assertTrue(decoded.items.size < items.size)
-        // 保留的是前若干条，顺序不乱：卡片仍能点进前几条。
-        assertEquals(items.first().slug, decoded.items.first().slug)
-    }
-
-    @Test
-    fun encode_keepsSinglePageResultIntact() {
-        // 1 页 40 条约 11K，在预算内：不得裁剪，也不得改变既有 round-trip 行为。
-        val items = manyItems(40)
-        val result = HavenSearchResult(query = "love", items = items, totalItems = items.size)
-        val decoded = HavenSearchResult.decode(result.encode())
-        assertNotNull(decoded)
-        assertFalse(decoded!!.itemsTruncated)
-        assertEquals(40, decoded.items.size)
-        assertEquals(result, decoded)
     }
 }

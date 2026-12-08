@@ -79,7 +79,7 @@ private val UNGROUPED_TOOLS = setOf("browser_use", "subagent")
  * 不能对每条命令都跑——先做廉价子串预筛，命中 `images` 键才真正解码。
  */
 internal fun ToolActivityMessageUi.isImageDisplayTool(): Boolean =
-    ImageSearch.isTool(toolName) || toolName == HavenSearch.TOOL_NAME ||
+    ImageSearch.isTool(toolName) || HavenSearch.isTool(toolName) ||
         imageDisplayPayload()?.card == true
 
 /** 解码一次展示负载；非图片工具或解码失败返回 null。 */

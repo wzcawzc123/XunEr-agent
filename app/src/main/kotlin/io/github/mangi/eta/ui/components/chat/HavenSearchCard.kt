@@ -111,6 +111,29 @@ internal fun havenSearchStatusResId(notice: String?, toolFailed: Boolean, hasRes
     }
 }
 
+/**
+ * 各源状态的简短说明；全部未查询时返回 null（不显示这一行）。
+ *
+ * 抽成纯函数是为了可测：卡片里「失败」与「空」必须能分开，而这个判定
+ * 在 Composable 内部没有任何测试覆盖（项目无 Compose UI 测试设施）。
+ */
+internal fun HavenSearchResult.sourceStatusLine(): String? {
+    val parts = buildList {
+        adultembedStatus?.let { add("AdultEmbed " + statusLabel(it)) }
+        perverzijaStatus?.let { add("Perverzija " + statusLabel(it)) }
+        havenStatus?.let { add("Haven " + statusLabel(it)) }
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+internal fun statusLabel(status: String): String = when (status) {
+    "ok" -> "有结果"
+    "empty" -> "无结果"
+    "failed" -> "连不上"
+    "unavailable" -> "不可用"
+    else -> status
+}
+
 @Composable
 internal fun HavenSearchCard(id: String, searches: List<ToolActivityMessageUi>, modifier: Modifier = Modifier) {
     val latest = searches.lastOrNull() ?: return
@@ -168,12 +191,22 @@ internal fun HavenSearchCard(id: String, searches: List<ToolActivityMessageUi>, 
                     toolFailed = latest.status == ToolActivityStatusUi.Failed,
                     hasResults = items.isNotEmpty(),
                 )
-                Text(
-                    stringResource(status),
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    color = colors.onSurfaceVariantSummary,
-                    fontSize = 13.sp,
-                )
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                    Text(
+                        stringResource(status),
+                        color = colors.onSurfaceVariantSummary,
+                        fontSize = 13.sp,
+                    )
+                    // 多源时补一行各源状态：让用户分清「源连不上」和「真的没结果」。
+                    result?.sourceStatusLine()?.let { line ->
+                        Text(
+                            line,
+                            modifier = Modifier.padding(top = 4.dp),
+                            color = colors.onSurfaceVariantSummary.copy(alpha = 0.75f),
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
             } else {
                 HavenWorks(id, items)
             }
@@ -210,16 +243,20 @@ private fun HavenWorks(messageId: String, items: List<HavenItem>) {
     }
     val uriHandler = LocalUriHandler.current
 
-    /** 主入口：中文站（默认看中文字幕）。slug 拼不出合法路径时返回 null。 */
-    fun cnAction(item: HavenItem): (() -> Unit)? {
-        val url = HavenSearch.chinesePageUrl(item.slug) ?: return null
+    /** 主入口：跳这个源的作品/播放页（item.url 已过各源白名单）。 */
+    fun mainAction(item: HavenItem): (() -> Unit)? {
+        if (item.url.isBlank()) return null
+        val url = item.url
         return { runCatching { uriHandler.openUri(url) } }
     }
 
-    /** 切回英文站：只用 API 返回、且已过白名单的 url。 */
-    fun enAction(item: HavenItem): (() -> Unit)? {
-        if (item.url.isBlank()) return null
-        val url = item.url
+    /**
+     * 中文站入口：只对 Haven 老源有意义（.xxx 与 .com 共用 slug）。
+     * AdultEmbed / Perverzija 没有中文站，必须返回 null，否则会拼出无效地址。
+     */
+    fun cnAction(item: HavenItem): (() -> Unit)? {
+        if (!item.url.contains("hentaihaven")) return null
+        val url = HavenSearch.chinesePageUrl(item.slug) ?: return null
         return { runCatching { uriHandler.openUri(url) } }
     }
 
@@ -234,8 +271,8 @@ private fun HavenWorks(messageId: String, items: List<HavenItem>) {
                                 .aspectRatio(artworkRatios[start + rowIndex * 2 + index]),
                             front = true,
                             onImageLoaded = { rememberRatio(item, it) },
-                            onClick = cnAction(item) ?: enAction(item),
-                            onEnClick = enAction(item),
+                            onClick = mainAction(item),
+                            onEnClick = cnAction(item),
                         )
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -264,8 +301,8 @@ private fun HavenWorks(messageId: String, items: List<HavenItem>) {
                 captionAlpha = captionAlpha,
                 contentScale = if (active) ContentScale.Fit else ContentScale.Crop,
                 onImageLoaded = { rememberRatio(item, it) },
-                onClick = if (active) (cnAction(item) ?: enAction(item)) else null,
-                onEnClick = if (active) enAction(item) else null,
+                onClick = if (active) mainAction(item) else null,
+                onEnClick = if (active) cnAction(item) else null,
             )
         }
     }
@@ -290,6 +327,19 @@ private fun HavenWorks(messageId: String, items: List<HavenItem>) {
     }
 }
 
+/** 秒数转 mm:ss / h:mm:ss；0 或负数由调用方过滤，不进这里。 */
+internal fun durationText(seconds: Int): String {
+    if (seconds <= 0) return ""
+    val hours = seconds / 3600
+    val minutes = (seconds % 3600) / 60
+    val secs = seconds % 60
+    return if (hours > 0) {
+        "%d:%02d:%02d".format(hours, minutes, secs)
+    } else {
+        "%d:%02d".format(minutes, secs)
+    }
+}
+
 @Composable
 private fun HavenArtwork(
     item: HavenItem,
@@ -307,14 +357,14 @@ private fun HavenArtwork(
     var failed by remember(item.posterUrl) { mutableStateOf(false) }
     var retry by remember(item.posterUrl) { mutableIntStateOf(0) }
 
-    // 走 havenThumbnail：该图床直连不可达，必须走系统代理；host 白名单在 loader 里二次校验。
+    // 走 pornThumbnail：三个图床直连都不可达，必须走系统代理；host 白名单在 loader 里二次校验。
     LaunchedEffect(item.posterUrl, retry) {
         if (item.posterUrl.isBlank()) {
             failed = true
             return@LaunchedEffect
         }
         failed = false
-        val loaded = ChatRemoteImageLoader.havenThumbnail(item.posterUrl)
+        val loaded = ChatRemoteImageLoader.pornThumbnail(item.posterUrl)
         poster = loaded
         failed = loaded == null
         if (loaded != null) onImageLoaded(loaded)
@@ -375,7 +425,7 @@ private fun HavenArtwork(
                         overflow = TextOverflow.Ellipsis,
                     )
                     // 主点击（图片/标题）已经跳中文站，这里只留一个切回英文站的入口；
-                    // ↗ 图标去掉——点图片本身就能跳，多一个图标只是噪声。
+                    // Haven 老源才有中文站；按钮标签就是目标站点，避免标签与动作错位。
                     if (onEnClick != null) {
                         Box(
                             Modifier.padding(start = 5.dp).size(18.dp)
@@ -385,19 +435,21 @@ private fun HavenArtwork(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                stringResource(R.string.haven_search_en),
-                                fontSize = 9.sp,
+                                stringResource(R.string.haven_search_cn),
+                                fontSize = 10.sp,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
                     }
                 }
-                // 与搜图同一结构：来源 · 类型（搜图那边是来源 · 画师 · 授权 · ♥数）。
-                val details = listOfNotNull(
-                    "HentaiHaven",
-                    item.mediaType.takeIf(String::isNotBlank),
-                ).joinToString(" · ")
+                // 与搜图同一结构：来源 · 时长 · 演员 · ♥数。
+                val details = buildList {
+                    add(item.sourceName.ifBlank { "影片" })
+                    item.durationSeconds.takeIf { it > 0 }?.let { add(durationText(it)) }
+                    addAll(item.performers)
+                    item.likeCount.takeIf { it > 0 }?.let { add("♥ $it") }
+                }.joinToString(" · ")
                 if (details.isNotEmpty()) {
                     Text(
                         details,

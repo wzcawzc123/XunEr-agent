@@ -48,5 +48,7 @@
     <string name="haven_search_more">Show %1$d more</string>
     <string name="haven_search_less">Collapse</string>
     <string name="haven_search_untrusted">External result</string>
-    <string name="haven_search_en">EN</string>
+    <string name="haven_search_cn">中</string>
+    <string name="haven_search_meta_only">Metadata only</string>
+    <string name="haven_search_meta_hint">Metadata source, playback not guaranteed</string>
 </resources>
