@@ -452,8 +452,17 @@ private fun PixivArtwork(
                     Text(work.title, Modifier.weight(1f), color = Color.White, fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                val count = remember(likes) {
-                    likes?.let {
+                // 热度：优先用作品自带的数据（Danbooru 的 fav_count，随 command 同步到达），
+                // 没有才回落到 Pixiv 的异步点赞数。
+                //
+                // 两者互斥：Danbooru 走 hasPopularity，Pixiv 走 likes（fetchLikes 只在 isPixiv 时触发）。
+                // 以前这里只认 likes，于是 Danbooru 明明响应里就有 fav_count，卡片却一直不显示。
+                val count = remember(likes, work.favCount, work.score) {
+                    val value = when {
+                        work.hasPopularity -> work.favCount.takeIf { it > 0 } ?: work.score
+                        else -> likes
+                    }
+                    value?.let {
                         val formatter = CompactDecimalFormat.getInstance(Locale.getDefault(), CompactDecimalFormat.CompactStyle.SHORT)
                         "\u2665\uFE0E ${formatter.format(it)}"
                     }
