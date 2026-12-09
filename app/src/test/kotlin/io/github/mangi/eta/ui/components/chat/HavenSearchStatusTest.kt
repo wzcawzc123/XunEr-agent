@@ -97,4 +97,17 @@ class HavenSearchStatusTest {
         // 未知值原样返回，不吞掉（便于以后加状态时暴露问题）
         assertEquals("weird", statusLabel("weird"))
     }
+
+    @Test
+    fun sourceStatusLine_includesEpornerWhenQueried() {
+        // 新增源必须出现在状态行里：加源时最容易漏掉这种「独立渲染路径」。
+        assertEquals(
+            "Eporner 有结果",
+            HavenSearchResult(epornerStatus = "ok").sourceStatusLine(),
+        )
+        assertEquals(
+            "AdultEmbed 连不上 · Eporner 无结果",
+            HavenSearchResult(adultembedStatus = "failed", epornerStatus = "empty").sourceStatusLine(),
+        )
+    }
 }

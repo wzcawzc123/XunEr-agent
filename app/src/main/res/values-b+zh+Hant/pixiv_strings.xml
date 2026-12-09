@@ -49,10 +49,10 @@
     <string name="haven_search_failed">檢索服務連不上——這是網路或服務端問題，不是「沒有結果」</string>
     <string name="haven_search_unavailable">檢索服務回應異常，暫時無法顯示結果</string>
     <string name="haven_search_invalid">檢索參數不合法——檢查關鍵詞、頁碼和合併頁數</string>
-    <string name="haven_search_more">再顯示 %1$d 條</string>
-    <string name="haven_search_less">收起</string>
-    <string name="haven_search_untrusted">外部結果</string>
     <string name="haven_search_cn">中</string>
-    <string name="haven_search_meta_only">仅资料</string>
-    <string name="haven_search_meta_hint">资料来源，可能无法直接播放</string>
+    <string name="haven_search_meta_only">僅資料</string>
+    <string name="haven_search_status_ok">有結果</string>
+    <string name="haven_search_status_empty">無結果</string>
+    <string name="haven_search_status_failed">連不上</string>
+    <string name="haven_search_status_unavailable">不可用</string>
 </resources>

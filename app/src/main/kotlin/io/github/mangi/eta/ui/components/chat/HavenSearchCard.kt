@@ -69,6 +69,7 @@ import io.github.mangi.eta.agent.web.HavenItem
 import io.github.mangi.eta.agent.web.HavenSearch
 import io.github.mangi.eta.agent.web.HavenSearchResult
 import io.github.mangi.eta.agent.web.HentaiHavenSource
+import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
@@ -86,10 +87,6 @@ private const val HavenPosterRatio = 0.72f
 private const val HavenDeckTileFraction = ChatDeckTileFraction
 private val HavenArtworkMaxHeight = ChatDeckArtworkMaxHeight
 private val HavenCardMaxWidth = ChatCardMaxWidth
-
-internal fun havenSearchResults(searches: List<ToolActivityMessageUi>): List<HavenSearchResult> =
-    searches.filter { it.status == ToolActivityStatusUi.Success }
-        .mapNotNull { HavenSearchResult.decode(it.command) }
 
 /**
  * 空结果 / 失败时的文案选择。
@@ -123,15 +120,20 @@ internal fun HavenSearchResult.sourceStatusLine(): String? {
         adultembedStatus?.let { add("AdultEmbed " + statusLabel(it)) }
         perverzijaStatus?.let { add("Perverzija " + statusLabel(it)) }
         havenStatus?.let { add("Haven " + statusLabel(it)) }
+        epornerStatus?.let { add("Eporner " + statusLabel(it)) }
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
+/**
+ * 状态短标签。走资源而不是硬编码中文；单测环境拿不到 Context 时回落到 fallback，
+ * 所以断言仍然是原来的中文。
+ */
 internal fun statusLabel(status: String): String = when (status) {
-    "ok" -> "有结果"
-    "empty" -> "无结果"
-    "failed" -> "连不上"
-    "unavailable" -> "不可用"
+    "ok" -> AppStrings.get(R.string.haven_search_status_ok, "有结果")
+    "empty" -> AppStrings.get(R.string.haven_search_status_empty, "无结果")
+    "failed" -> AppStrings.get(R.string.haven_search_status_failed, "连不上")
+    "unavailable" -> AppStrings.get(R.string.haven_search_status_unavailable, "不可用")
     else -> status
 }
 
@@ -452,6 +454,9 @@ private fun HavenArtwork(
                     item.durationSeconds.takeIf { it > 0 }?.let { add(durationText(it)) }
                     addAll(item.performers)
                     item.likeCount.takeIf { it > 0 }?.let { add("♥ $it") }
+                    // 资料源点进去不一定能播：content 早就告诉了模型，卡片此前却不说，
+                    // 用户点进 Perverzija 的资料页时没有任何提示。
+                    if (!item.playable) add(stringResource(R.string.haven_search_meta_only))
                 }.joinToString(" · ")
                 if (details.isNotEmpty()) {
                     Text(

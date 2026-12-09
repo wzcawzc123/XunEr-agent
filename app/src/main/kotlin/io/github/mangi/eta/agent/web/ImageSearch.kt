@@ -484,6 +484,12 @@ internal object ImageSearch {
             val booruKey = "booru|" + pagingKeyOf(null, query)
             val booruState = synchronized(commonsPagingStates) {
                 val now = System.currentTimeMillis()
+                // 顺手清理过期条目：这张表此前只增不减（commons 那张有淘汰，它没有），
+                // 会随关键词数无限增长，每个 key 还各带一份 seenIds。
+                if (booruPagingStates.size > MAX_PAGING_ENTRIES) {
+                    val cutoff = now - PAGING_TTL_MS
+                    booruPagingStates.entries.removeIf { it.value.touchedAt < cutoff }
+                }
                 val existing = booruPagingStates[booruKey]
                 if (fresh || existing == null || now - existing.touchedAt > PAGING_TTL_MS) {
                     CommonsPagingState(touchedAt = now).also { booruPagingStates[booruKey] = it }
@@ -546,6 +552,11 @@ internal object ImageSearch {
                 ).joinToString("|")
                 val danbooruState = synchronized(commonsPagingStates) {
                     val now = System.currentTimeMillis()
+                    // 与 Safebooru 同一张表，同样需要淘汰（见上方注释）。
+                    if (booruPagingStates.size > MAX_PAGING_ENTRIES) {
+                        val cutoff = now - PAGING_TTL_MS
+                        booruPagingStates.entries.removeIf { it.value.touchedAt < cutoff }
+                    }
                     val existing = booruPagingStates[danbooruKey]
                     if (fresh || existing == null || now - existing.touchedAt > PAGING_TTL_MS) {
                         CommonsPagingState(touchedAt = now).also { booruPagingStates[danbooruKey] = it }
