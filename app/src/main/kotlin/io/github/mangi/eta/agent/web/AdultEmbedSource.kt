@@ -64,7 +64,9 @@ internal object AdultEmbedSource : HavenSource {
         val host = url.host.lowercase()
         if (host != HOST && host != PLAYER_HOST) return ""
         if (!playerPath.matches(url.encodedPath)) return ""
-        return url.toString()
+        // 命中白名单后丢掉 query 与 fragment：路径已经锁死，参数只会带来
+        // 站内开放跳转（?redirect=…）与追踪参数。
+        return url.newBuilder().query(null).fragment(null).build().toString()
     }
 
     /** 由 id 现拼播放地址；id 非纯数字时不拼，避免把任意值塞进路径。 */
@@ -100,14 +102,14 @@ internal object AdultEmbedSource : HavenSource {
                 .ifEmpty { playerUrlOf(id).orEmpty() }
             items += HavenItem(
                 slug = id,
-                title = item.optString("title").trim(),
+                title = item.optString("title").trim().take(200),
                 posterUrl = posterOf(item),
                 url = target,
                 sourceId = "adultembed",
                 sourceName = displayName,
                 durationSeconds = item.optDouble("duration_seconds", 0.0).toInt().coerceAtLeast(0),
                 performers = performersOf(item),
-                studio = item.optJSONObject("studio")?.optString("name").orEmpty().trim(),
+                studio = item.optJSONObject("studio")?.optString("name").orEmpty().trim().take(80),
                 playable = true,
                 viewCount = item.optJSONObject("stats")?.optInt("views", 0) ?: 0,
                 likeCount = item.optJSONObject("stats")?.optInt("likes", 0) ?: 0,

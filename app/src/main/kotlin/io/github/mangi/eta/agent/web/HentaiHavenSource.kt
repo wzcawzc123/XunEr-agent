@@ -74,7 +74,7 @@ internal object HentaiHavenSource : HavenSource {
             if (!HavenSearch.isSlug(slug)) continue
             items += HavenItem(
                 slug = slug,
-                title = item.optString("title").trim(),
+                title = item.optString("title").trim().take(200),
                 posterUrl = HavenSearch.safePosterUrl(item.optString("posterUrl")),
                 url = HavenSearch.safeVideoUrl(item.optString("url")),
                 sourceId = "haven",

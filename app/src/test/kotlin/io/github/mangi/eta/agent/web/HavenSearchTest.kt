@@ -349,9 +349,42 @@ class HavenSearchTest {
         // AdultEmbed 播放页（含 pornalizer 镜像）
         assertTrue(HavenSearch.isOpenableUrl("https://adultembed.com/player/embed/12345/"))
         assertTrue(HavenSearch.isOpenableUrl("https://pornalizer.app/player/embed/12345/"))
-        // Perverzija 作品页与资料页
-        assertTrue(HavenSearch.isOpenableUrl("https://tube.perverzija.com/scene/some-slug/"))
-        assertTrue(HavenSearch.isOpenableUrl("https://db.perverzija.com/scene/some-slug/"))
+        // Perverzija：作品站是根下单段 slug，资料站是 /scene/<id>-<slug>（实测形态）
+        assertTrue(HavenSearch.isOpenableUrl("https://tube.perverzija.com/hentaied-talia-mint-real-life-hentai/"))
+        assertTrue(HavenSearch.isOpenableUrl("https://db.perverzija.com/scene/296472-hentaied-talia-mint"))
+        // Eporner 播放页
+        assertTrue(HavenSearch.isOpenableUrl("https://www.eporner.com/embed/r0AzcOLp7TO/"))
+    }
+
+    @Test
+    fun openableUrl_stripsQueryAndFragment() {
+        // 路径已锁死，参数只会带来站内开放跳转与追踪参数
+        assertEquals(
+            "https://adultembed.com/player/embed/12345/",
+            AdultEmbedSource.safePlayerUrl("https://adultembed.com/player/embed/12345/?redirect=https://evil.example#x"),
+        )
+        assertEquals(
+            "https://www.eporner.com/embed/r0AzcOLp7TO/",
+            EpornerSource.safePlayerUrl("https://www.eporner.com/embed/r0AzcOLp7TO/?utm=1#top"),
+        )
+        assertEquals(
+            "https://tube.perverzija.com/hentaied-talia-mint/",
+            PerverzijaSource.safePageUrl("https://tube.perverzija.com/hentaied-talia-mint/?ref=x#y"),
+        )
+    }
+
+    @Test
+    fun perverzijaPageUrl_rejectsEncodedBypassAndNestedPaths() {
+        // 编码变体不能绕过：服务端同样会解码，所以先解码再判
+        assertEquals("", PerverzijaSource.safePageUrl("https://tube.perverzija.com/wp%2dadmin/"))
+        assertEquals("", PerverzijaSource.safePageUrl("https://tube.perverzija.com/%2e%2e/logout"))
+        // 单段 slug 之外的多段路径一律拒绝
+        assertEquals("", PerverzijaSource.safePageUrl("https://tube.perverzija.com/a/b/"))
+        assertEquals("", PerverzijaSource.safePageUrl("https://tube.perverzija.com/logout"))
+        assertEquals("", PerverzijaSource.safePageUrl("https://tube.perverzija.com/account"))
+        // 资料站必须是 /scene/<数字>-<slug>
+        assertEquals("", PerverzijaSource.safePageUrl("https://db.perverzija.com/scene/some-slug"))
+        assertEquals("", PerverzijaSource.safePageUrl("https://db.perverzija.com/other/1-x"))
     }
 
     @Test

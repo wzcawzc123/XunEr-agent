@@ -82,7 +82,8 @@ internal object EpornerSource : HavenSource {
         val url = HavenSearch.publicHttps(raw) ?: return ""
         if (!url.host.equals(HOST, ignoreCase = true)) return ""
         if (!playerPath.matches(url.encodedPath)) return ""
-        return url.toString()
+        // 命中白名单后丢掉 query 与 fragment：路径已锁死，参数只会带来开放跳转与追踪参数。
+        return url.newBuilder().query(null).fragment(null).build().toString()
     }
 
     /** 封面只接受自家图床主机。 */
