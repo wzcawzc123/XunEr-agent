@@ -39,6 +39,14 @@ internal object PerverzijaSource : HavenSource {
     /** 限流 120 次/分/IP；调用方（aggregator）负责不要在 auto 下滥调。 */
     internal const val RATE_LIMIT_PER_MINUTE = 120
 
+    /**
+     * 响应是否可信：未截断且终态主机仍是本源的 API 主机。
+     *
+     * 传输层会手动跟随重定向且不限制目标主机/协议（见 [isFromHost]），这里自己确认终态。
+     */
+    internal fun isTrustworthy(response: WebHttpResponse): Boolean =
+        response.isTrustworthyFrom(HOST)
+
     // ── 可单测的纯函数 ────────────────────────────────────────────────────
 
     /**
@@ -137,6 +145,8 @@ internal object PerverzijaSource : HavenSource {
                 },
             )
         }
+        // 截断或终态主机跑偏（上游重定向）都归 unavailable：结构不可信，不能当 JSON 解析。
+        if (!isTrustworthy(response)) return HavenSourceResult(status = HavenStatus.UNAVAILABLE)
         return parse(String(response.bytes, Charsets.UTF_8))
             ?: HavenSourceResult(status = HavenStatus.UNAVAILABLE)
     }

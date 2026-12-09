@@ -47,7 +47,9 @@ internal interface HavenSource {
      * @param query 已归一化的搜索词（非空、长度已校验）
      * @param page 从 1 开始
      * @param perPage 期望条数
-     * @param transport 复用同一匿名传输层（无 Cookie、不跟随重定向、超时上限）
+     * @param transport 复用同一匿名传输层（无 Cookie、无缓存、超时上限）。
+     *   注意它**会手动跟随重定向**（最多 5 跳）且不限制目标主机与协议，
+     *   所以每个源都必须自己确认终态主机与完整性，见 [isFromHost] / [isTrustworthyFrom]。
      * @throws WebRequestException `WEB_CANCELLED` 必须原样抛出（用户取消），
      *   其余异常由调用方按 failed / unavailable 归类
      */
