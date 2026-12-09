@@ -43,11 +43,39 @@ internal data class HavenSearchResult(
     val havenStatus: String? = null,
     /** invalid / failed / empty；null 表示本次有结果。 */
     val notice: String? = null,
+    /** command 预算裁剪后为 true：items 只保留前若干条。 */
+    val itemsTruncated: Boolean = false,
+    /** 裁剪前的条目数；仅在裁剪发生时有意义。 */
+    val totalItems: Int = 0,
 ) {
-    fun encode(): String = json.encodeToString(this)
+    /**
+     * 按 command 预算裁剪条目，返回**完整可解析**的结果。
+     *
+     * 卡片数据走 `ToolResult.command`，过 IPC 时会被按字符裁到 16000；裁断的 JSON 让
+     * [decode] 必然失败、卡片**整批静默消失**（用户看到的是「检索服务连不上」）。
+     * `per_page` 上限 100 时约 40 条就贴线，所以必须在这里按条数裁剪。
+     *
+     * 裁剪只做一次：content 与 command 用同一份结果，避免「模型看到 100 条、卡片只画 40 条」。
+     */
+    fun budgeted(): HavenSearchResult {
+        if (json.encodeToString(this).length <= MAX_COMMAND_ENCODE_CHARS) return this
+        var keep = items.size
+        while (keep > 0) {
+            keep -= maxOf(1, keep / 4)
+            val candidate = copy(items = items.take(keep), itemsTruncated = true, totalItems = items.size)
+            if (json.encodeToString(candidate).length <= MAX_COMMAND_ENCODE_CHARS) return candidate
+        }
+        return copy(items = emptyList(), itemsTruncated = true, totalItems = items.size)
+    }
+
+    /** 编码进 command 供卡片渲染；超预算时按 [budgeted] 裁剪，交出去的始终是完整 JSON。 */
+    fun encode(): String = json.encodeToString(budgeted())
 
     companion object {
         const val MAX_COMMAND_CHARS = 24_000
+
+        /** encode 的预算，必须低于 IPC 的 16000 裁剪线，否则这道防线形同虚设。 */
+        const val MAX_COMMAND_ENCODE_CHARS = 15_000
 
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -303,7 +331,7 @@ internal object HavenSearch {
             perverzijaStatus = perverzijaStatus,
             havenStatus = havenStatus,
             notice = notice,
-        )
+        ).budgeted()
         return AgentModelClient.ToolResult(
             content = contentOf(result).toString(),
             command = result.encode(),
@@ -333,6 +361,13 @@ internal object HavenSearch {
             .put("page", result.page)
             .put("count", result.items.size)
             .put("has_next", result.hasNextPage)
+            // 裁剪发生时如实告知：卡片只画得下前若干条，模型不能声称「一共就这些」。
+            .also {
+                if (result.itemsTruncated) {
+                    it.put("items_truncated", true)
+                    it.put("total_items", result.totalItems)
+                }
+            }
             .put("adultembed_status", result.adultembedStatus ?: JSONObject.NULL)
             .put("perverzija_status", result.perverzijaStatus ?: JSONObject.NULL)
             .put("haven_status", result.havenStatus ?: JSONObject.NULL)

@@ -82,7 +82,8 @@ internal object AgentWebToolCatalog {
                         "只要能直接看的用 adultembed；只想查资料（演员、片商、年份最全）用 perverzija；" +
                         "haven 是老站点源，目前服务端已下线，只在用户明确要求试它时才用。"))
                 .put("page", integer("从 1 开始的页码，默认 1。用户说「下一页」时在上一页基础上加一。", 1, HavenSearch.MAX_PAGE))
-                .put("per_page", integer("每页条数，默认 24，上限 50。", 1, HavenSearch.MAX_PER_PAGE)))
+                .put("per_page", integer("每页条数，默认 ${HavenSearch.DEFAULT_PER_PAGE}，上限 ${HavenSearch.MAX_PER_PAGE}；" +
+                    "条数过多时卡片会按 command 预算裁剪，并在结果里标注 items_truncated。", 1, HavenSearch.MAX_PER_PAGE)))
                 .put("required", JSONArray().put("q"))
                 .put("additionalProperties", false),
         ))
