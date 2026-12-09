@@ -10,6 +10,7 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
+import io.github.mangi.eta.agent.web.EpornerSource
 import io.github.mangi.eta.agent.web.PixivSearch
 import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.agent.web.ImageSearchWork
@@ -184,7 +185,8 @@ internal object ChatRemoteImageLoader {
         val host = url.host.lowercase()
         // img.hentaihaven.xxx 已随主站易主（见 HentaiHavenSource.SITE_ALIVE），不再放行。
         val allowed = host == "adultembed.com" ||
-            host == "tube.perverzija.com"
+            host == "tube.perverzija.com" ||
+            host == EpornerSource.THUMB_HOST
         if (!allowed) return null
         return preview("porn:$rawUrl") { fetch(url, 2 * 1024 * 1024, imageOnly = true) }
     }
