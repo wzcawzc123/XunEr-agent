@@ -22,9 +22,12 @@ import org.json.JSONObject
  *  - 越界页返回 **200 + `count:0`**（不是 400），归 empty；
  *  - `page=0` 静默当第 1 页，客户端自己 coerce；
  *  - `tags=` 参数不可用（传了返回全库 460 万条）；负向标签只支持一个（`-amateur` 有效，
- *    叠加两个以上直接返回 0 条），所以净化只能客户端做；
- *  - 抽样 100 条：约 40~48% 同时带真人关键词（amateur / homemade / cosplay / pov …），
- *    即「标题带 hentai 的真人片」——这就是必须过滤的原因；
+ *    叠加两个以上直接返回 0 条）——服务端做不了净化；
+ *  - **`keywords` 无法可靠区分动画与真人**（2026-12-09 抽 100 条实测）：
+ *    `amateur` / `homemade` 各出现 31%，但明显是动画的条目（`Exclusive AI Animation`、
+ *    `Epic Hentai 3D`、`Yoiruchi Hentai`、`Anime Hindi`）也带着它们；`cosplay` 11% 命中的
+ *    全是游戏/动漫角色的 3D 动画。首版按这些词过滤，真机验证时第一页 6 条被全部判掉、整页返回空。
+ *    **按用户决定（2026-12-10）：不做任何内容过滤，全部返回**；
  *  - 封面只有 `medium` 一档（427×240），主机固定 `static-ca-cdn.eporner.com`；
  *  - `embed` 字段直接给播放页 `https://www.eporner.com/embed/<id>/`，实测 200。
  */
@@ -47,17 +50,6 @@ internal object EpornerSource : HavenSource {
 
     /** 视频 id 形态（实测 11 位字母数字，如 `r0AzcOLp7TO`）。 */
     private val idPattern = Regex("^[A-Za-z0-9]{6,20}$")
-
-    /**
-     * 真人内容关键词：命中即丢弃。
-     *
-     * 抽样实测约 40~48% 的结果同时带这些词（标题带 hentai 的真人片 / cosplay 剧情）。
-     * 服务端负向标签不可靠（叠加两个以上直接返回 0 条），所以只能在客户端按 `keywords` 过滤。
-     * AI 生成动画**保留**（用户没有要求排除）。
-     */
-    internal val LIVE_ACTION_KEYWORDS = setOf(
-        "amateur", "homemade", "real life", "reality", "cosplay", "pov", "onlyfans", "brazzers",
-    )
 
     /**
      * 拼搜索地址。**空 query 返回 null**：服务端对空词会返回全库最新列表，
@@ -92,31 +84,16 @@ internal object EpornerSource : HavenSource {
         return if (url.host.equals(THUMB_HOST, ignoreCase = true)) url.toString() else ""
     }
 
-    /** 关键词里是否带真人内容标记。 */
-    internal fun isLiveAction(keywords: String): Boolean {
-        if (keywords.isBlank()) return false
-        val lower = keywords.lowercase()
-        return LIVE_ACTION_KEYWORDS.any { keyword ->
-            // 按「整词」匹配，避免 "pov" 命中 "površina" 之类的误伤
-            Regex("(^|[^a-z])" + Regex.escape(keyword) + "([^a-z]|$)").containsMatchIn(lower)
-        }
-    }
-
     /** 解析一页；`videos` 缺失或不是数组返回 null（当归 unavailable）。 */
     internal fun parse(body: String, perPage: Int): HavenSourceResult? {
         val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val videos = root.optJSONArray("videos") ?: return null
         val items = ArrayList<HavenItem>()
-        var dropped = 0
         for (index in 0 until videos.length()) {
             if (items.size >= perPage) break
             val video = videos.optJSONObject(index) ?: continue
             val videoId = video.optString("id").trim()
             if (!idPattern.matches(videoId)) continue
-            if (isLiveAction(video.optString("keywords").orEmpty())) {
-                dropped += 1
-                continue
-            }
             // 拿不到合规播放页的条目直接跳过：点不进去的卡片没有意义。
             val target = safePlayerUrl(video.optString("embed"))
             if (target.isEmpty()) continue
@@ -142,7 +119,6 @@ internal object EpornerSource : HavenSource {
             items = items,
             status = if (items.isEmpty()) HavenStatus.EMPTY else HavenStatus.OK,
             hasNextPage = totalPages > 0 && page < totalPages,
-            droppedCount = dropped,
         )
     }
 

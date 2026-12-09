@@ -43,8 +43,6 @@ internal data class HavenSearchResult(
     val havenStatus: String? = null,
     /** Eporner 状态：ok / empty / failed / unavailable。 */
     val epornerStatus: String? = null,
-    /** 源侧净化丢掉的条数（Eporner 的真人内容过滤）；0 表示没有过滤或未查询该源。 */
-    val filteredOut: Int = 0,
     /** invalid / failed / empty；null 表示本次有结果。 */
     val notice: String? = null,
     /** command 预算裁剪后为 true：items 只保留前若干条。 */
@@ -270,7 +268,6 @@ internal object HavenSearch {
         var perverzijaStatus: String? = null
         var havenStatus: String? = null
         var epornerStatus: String? = null
-        var filteredOut = 0
         var items: List<HavenItem> = emptyList()
         var hasNext = false
 
@@ -296,13 +293,12 @@ internal object HavenSearch {
                 hasNext = outcome.hasNextPage
             }
             EpornerSource.id -> {
-                // 同样只在显式指定时查：它强依赖代理（直连不可达），且结果需要客户端净化，
-                // 放进 auto 会让「连不上」的概率上升。
+                // 同样只在显式指定时查：它强依赖代理（直连不可达），放进 auto 会让「连不上」的概率上升。
+                // 不做任何内容过滤（keywords 无法可靠区分动画与真人，用户要求全部返回）。
                 val outcome = run(EpornerSource)
                 epornerStatus = outcome.status
                 items = outcome.items
                 hasNext = outcome.hasNextPage
-                filteredOut = outcome.droppedCount
             }
             else -> {
                 // auto：主源（能播的 AdultEmbed）优先，不足阈值才补量 Perverzija。
@@ -346,7 +342,6 @@ internal object HavenSearch {
             perverzijaStatus = perverzijaStatus,
             havenStatus = havenStatus,
             epornerStatus = epornerStatus,
-            filteredOut = filteredOut,
             notice = notice,
         ).budgeted()
         return AgentModelClient.ToolResult(
@@ -389,8 +384,6 @@ internal object HavenSearch {
             .put("perverzija_status", result.perverzijaStatus ?: JSONObject.NULL)
             .put("haven_status", result.havenStatus ?: JSONObject.NULL)
             .put("eporner_status", result.epornerStatus ?: JSONObject.NULL)
-            // 净化丢掉的条数如实告知：否则模型会把「过滤后只剩 N 条」说成「一共只有 N 条」。
-            .also { if (result.filteredOut > 0) it.put("filtered_out", result.filteredOut) }
             .put(
                 "items",
                 JSONArray().apply { result.items.forEach { put(it.toContentJson()) } },
