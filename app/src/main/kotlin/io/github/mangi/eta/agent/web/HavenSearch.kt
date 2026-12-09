@@ -118,25 +118,50 @@ internal object HavenSearch {
     internal fun isSlug(raw: String): Boolean =
         slugPattern.matches(raw) || (raw.length in 1..20 && raw.all(Char::isDigit))
 
+    /**
+     * 封面主机白名单。
+     *
+     * 不再包含 `img.hentaihaven.xxx`：该域已随主站易主（见 [HentaiHavenSource.SITE_ALIVE]）。
+     */
     internal fun isPosterHost(host: String): Boolean {
         val lower = host.lowercase().trimEnd('.')
-        return lower == "img.hentaihaven.xxx" ||
-            lower == AdultEmbedSource.HOST ||
+        return lower == AdultEmbedSource.HOST ||
             lower == PerverzijaSource.WATCH_HOST
     }
 
+    /**
+     * 作品/播放页主机白名单（解析期用）。
+     *
+     * haven 的 `.com` / `.xxx` 已易主，整域（含子域通配）不再放行。
+     */
     internal fun isVideoHost(host: String): Boolean {
         val lower = host.lowercase().trimEnd('.')
         if (lower.startsWith("img.")) return false
-        return lower == "hentaihaven.com" || lower.endsWith(".hentaihaven.com") ||
-            lower == "hentaihaven.xxx" || lower.endsWith(".hentaihaven.xxx") ||
-            lower == AdultEmbedSource.HOST ||
+        return lower == AdultEmbedSource.HOST ||
             lower == PerverzijaSource.WATCH_HOST ||
             lower == PerverzijaSource.PAGE_HOST
     }
 
+    /**
+     * 卡片点击前的最终闸门：只放行各源自己的白名单（主机 **与** 路径）。
+     *
+     * 解析期已经过一遍白名单，但**旧会话里存下的 `item.url` 是当时写进去的**——
+     * 域名易主、路径规则收紧之后那些旧值不会自动失效。所以渲染期必须重验一次，
+     * 否则历史卡片仍能把用户带到已易主的域名。
+     */
+    internal fun isOpenableUrl(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return AdultEmbedSource.safePlayerUrl(raw).isNotEmpty() ||
+            PerverzijaSource.safePageUrl(raw).isNotEmpty()
+    }
+
+    /**
+     * 中文站入口。站点已易主（见 [HentaiHavenSource.SITE_ALIVE]），一律返回 null，
+     * 卡片不再显示「中」按钮——指向已易主域名的链接会把用户带到非原站服务器。
+     */
     internal fun chinesePageUrl(slug: String): String? =
-        slug.takeIf(::isSlug)?.let { "https://hentaihaven.xxx/watch/$it/episode-1/" }
+        if (!HentaiHavenSource.SITE_ALIVE) null
+        else slug.takeIf(::isSlug)?.let { "https://hentaihaven.xxx/watch/$it/episode-1/" }
 
     /** https + 443 + 无凭据 + 主机含点；与 ChatRemoteImageLoader.publicUrl 的准入条件对齐。 */
     internal fun publicHttps(raw: String?): okhttp3.HttpUrl? {
