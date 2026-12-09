@@ -1,11 +1,7 @@
 package io.github.mangi.eta.agent.model.catalog
 
-import io.github.mangi.eta.agent.web.AdultEmbedSource
-import io.github.mangi.eta.agent.web.HAVEN_SOURCE_AUTO
-import io.github.mangi.eta.agent.web.HentaiHavenSource
 import io.github.mangi.eta.agent.web.HavenSearch
 import io.github.mangi.eta.agent.web.ImageSearch
-import io.github.mangi.eta.agent.web.PerverzijaSource
 import io.github.mangi.eta.agent.web.PixivSearch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -62,7 +58,8 @@ internal object AgentWebToolCatalog {
             description = "检索成人影片（多源聚合），返回封面、标题与可点击的作品或播放页链接，结果会渲染成卡片。" +
                 "只在用户明确要看、要找这类影片时调用；不要为了「可能有视频」而在无关话题上主动调用。" +
                 "source 取值：auto（默认，先查能直接播放的 AdultEmbed，结果不足 3 条时用资料更全的 Perverzija 补量）、" +
-                "adultembed（只查可播放源）、perverzija（只查资料库，量最大但不保证能播放）。" +
+                "adultembed（只查可播放源）、perverzija（只查资料库，量最大但不保证能播放）、" +
+                "eporner（动漫/里番，可播放；需要代理，真人内容会被过滤并在 filtered_out 里给出条数）。" +
                 "结果里的 playable 表示点进去能否直接播放；为 false 时如实告诉用户这只是资料页，不要承诺「点开就能看」。" +
                 "标题多为英文，纯中文关键词常常搜不到——用英文词（如 sister、milf、massage）更容易命中。" +
                 "翻页：同一个关键词要更多结果时传 page=2、page=3 继续往后翻，不要换关键词重搜（换词等于换结果集，会重复或漏掉）。" +
@@ -75,15 +72,12 @@ internal object AgentWebToolCatalog {
             parameters = JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("q", text("检索词，按标题匹配，英文词更容易命中。", HavenSearch.MAX_QUERY_LENGTH))
                 .put("source", JSONObject().put("type", "string")
-                    .put("enum", JSONArray(listOf(
-                        HAVEN_SOURCE_AUTO,
-                        AdultEmbedSource.id,
-                        PerverzijaSource.id,
-                        HentaiHavenSource.id,
-                    )))
+                    // 与错误提示共用同一份列表：加源只改 HavenSearch.sources 一处，不会漏改 schema。
+                    .put("enum", JSONArray(HavenSearch.sourceIds()))
                     .put("description", "默认 auto：先查可播放的 AdultEmbed，不足 3 条用 Perverzija 补量。" +
                         "只要能直接看的用 adultembed；只想查资料（演员、片商、年份最全）用 perverzija；" +
-                        "haven 是老站点源，目前服务端已下线，只在用户明确要求试它时才用。"))
+                        "要找动漫/里番用 eporner（可播放，但**需要代理**，且结果里的真人内容会被过滤掉）；" +
+                        "haven 是老站点源，接口已下线且域名已易主，只在用户明确要求试它时才用。"))
                 .put("page", integer("从 1 开始的页码，默认 1。用户说「下一页」时在上一页基础上加一。", 1, HavenSearch.MAX_PAGE))
                 .put("per_page", integer("每页条数，默认 ${HavenSearch.DEFAULT_PER_PAGE}，上限 ${HavenSearch.MAX_PER_PAGE}；" +
                     "条数过多时卡片会按 command 预算裁剪，并在结果里标注 items_truncated。", 1, HavenSearch.MAX_PER_PAGE)))
