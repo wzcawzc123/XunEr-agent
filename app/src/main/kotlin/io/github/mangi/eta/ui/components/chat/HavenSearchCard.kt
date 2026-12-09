@@ -68,6 +68,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.web.HavenItem
 import io.github.mangi.eta.agent.web.HavenSearch
 import io.github.mangi.eta.agent.web.HavenSearchResult
+import io.github.mangi.eta.agent.web.HentaiHavenSource
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
@@ -243,9 +244,10 @@ private fun HavenWorks(messageId: String, items: List<HavenItem>) {
     }
     val uriHandler = LocalUriHandler.current
 
-    /** 主入口：跳这个源的作品/播放页（item.url 已过各源白名单）。 */
+    /** 主入口：跳这个源的作品/播放页。渲染期再过一次白名单，见 [HavenSearch.isOpenableUrl]。 */
     fun mainAction(item: HavenItem): (() -> Unit)? {
-        if (item.url.isBlank()) return null
+        // 旧会话存下的 url 是当时写进去的，域名易主/规则收紧后不会自动失效，必须重验。
+        if (!HavenSearch.isOpenableUrl(item.url)) return null
         val url = item.url
         return { runCatching { uriHandler.openUri(url) } }
     }
@@ -253,9 +255,10 @@ private fun HavenWorks(messageId: String, items: List<HavenItem>) {
     /**
      * 中文站入口：只对 Haven 老源有意义（.xxx 与 .com 共用 slug）。
      * AdultEmbed / Perverzija 没有中文站，必须返回 null，否则会拼出无效地址。
+     * 按 sourceId 判定而不是 url 里是否含 "hentaihaven"——后者会被 query 参数伪造。
      */
     fun cnAction(item: HavenItem): (() -> Unit)? {
-        if (!item.url.contains("hentaihaven")) return null
+        if (item.sourceId != HentaiHavenSource.id) return null
         val url = HavenSearch.chinesePageUrl(item.slug) ?: return null
         return { runCatching { uriHandler.openUri(url) } }
     }

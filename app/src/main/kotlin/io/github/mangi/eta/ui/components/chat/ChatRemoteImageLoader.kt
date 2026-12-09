@@ -182,8 +182,8 @@ internal object ChatRemoteImageLoader {
     suspend fun pornThumbnail(rawUrl: String): ImageBitmap? {
         val url = publicUrl(rawUrl) ?: return null
         val host = url.host.lowercase()
-        val allowed = host == "img.hentaihaven.xxx" ||
-            host == "adultembed.com" ||
+        // img.hentaihaven.xxx 已随主站易主（见 HentaiHavenSource.SITE_ALIVE），不再放行。
+        val allowed = host == "adultembed.com" ||
             host == "tube.perverzija.com"
         if (!allowed) return null
         return preview("porn:$rawUrl") { fetch(url, 2 * 1024 * 1024, imageOnly = true) }

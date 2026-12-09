@@ -24,6 +24,23 @@ internal object HentaiHavenSource : HavenSource {
     /** 换域名只需要改这一行。 */
     internal const val BASE_URL = "https://haven.reyamika.eu.cc"
 
+    /**
+     * 站点是否仍由原站运营。
+     *
+     * 2026-12-09 实测：
+     *  - `hentaihaven.xxx` 与 `hentaihaven.com` 的 DNS 已落到 Meta 的地址段
+     *    （`2a03:2880::/32`，`face:b00c`），**域名已易主**；
+     *  - `haven.reyamika.eu.cc` 的 api 路径全部 404、根路径 Cloudflare 403，
+     *    域名现在挂的是另一个 CMS 站。
+     *
+     * 也就是说任何指向这两个域的链接都会把用户带到**非原站的服务器**，所以不再为本源
+     * 生成任何链接或封面（[HavenSearch.chinesePageUrl]、[HavenSearch.isVideoHost]、
+     * [HavenSearch.isPosterHost] 均已收口）。源本身保留，接口若恢复仍可显式 `source=haven` 查询。
+     *
+     * 域名恢复且确认归属正确后，把这里改回 true 并把 [BASE_URL] 指向新地址即可。
+     */
+    internal const val SITE_ALIVE = false
+
     private const val MAX_PAGE = 200
     private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 

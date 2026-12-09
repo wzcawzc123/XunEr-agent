@@ -210,14 +210,21 @@ class HavenSearchTest {
     }
 
     @Test
-    fun haven_acceptsBothChineseAndEnglishHosts() {
+    fun haven_dropsLinksBecauseDomainsAreHijacked() {
         val body = """{"items":[{"slug":"x","title":"T",
             "posterUrl":"https://img.hentaihaven.xxx/a.jpg",
             "url":"https://hentaihaven.xxx/watch/x/episode-1/"}]}"""
         val item = HentaiHavenSource.parse(body, 10)!!.items.single()
-        // 中文站 .xxx 是活的（实测 200），必须放行
-        assertEquals("https://hentaihaven.xxx/watch/x/episode-1/", item.url)
-        assertEquals("https://img.hentaihaven.xxx/a.jpg", item.posterUrl)
+        // 2026-12-09 实测：.xxx / .com 的 DNS 已落到 Meta 地址段，域名易主。
+        // 源保留，但不再产出任何指向这两个域的链接或封面。
+        assertEquals("", item.url)
+        assertEquals("", item.posterUrl)
+    }
+
+    @Test
+    fun haven_chinesePageUrlIsDisabledWhileSiteIsDead() {
+        assertFalse(HentaiHavenSource.SITE_ALIVE)
+        assertNull(HavenSearch.chinesePageUrl("x"))
     }
 
     @Test
@@ -315,13 +322,51 @@ class HavenSearchTest {
     // ── 共用白名单 ────────────────────────────────────────────────────────
 
     @Test
-    fun posterHost_allowsThreeImageHostsOnly() {
-        assertTrue(HavenSearch.isPosterHost("img.hentaihaven.xxx"))
+    fun posterHost_allowsTwoImageHostsOnly() {
         assertTrue(HavenSearch.isPosterHost("adultembed.com"))
         assertTrue(HavenSearch.isPosterHost("tube.perverzija.com"))
+        // haven 图床已随主站易主，不再放行
+        assertFalse(HavenSearch.isPosterHost("img.hentaihaven.xxx"))
         assertFalse(HavenSearch.isPosterHost("evil.example"))
         assertFalse(HavenSearch.isPosterHost("adultembed.com.evil.example"))
         assertFalse(HavenSearch.isPosterHost("api.perverzija.com"))
+    }
+
+    @Test
+    fun videoHost_rejectsHijackedHavenDomains() {
+        assertTrue(HavenSearch.isVideoHost("adultembed.com"))
+        assertTrue(HavenSearch.isVideoHost("tube.perverzija.com"))
+        assertTrue(HavenSearch.isVideoHost("db.perverzija.com"))
+        // 整域（含子域通配）都不再放行：域名已易主
+        assertFalse(HavenSearch.isVideoHost("hentaihaven.com"))
+        assertFalse(HavenSearch.isVideoHost("hentaihaven.xxx"))
+        assertFalse(HavenSearch.isVideoHost("www.hentaihaven.com"))
+        assertFalse(HavenSearch.isVideoHost("img.hentaihaven.xxx"))
+    }
+
+    @Test
+    fun openableUrl_acceptsEachSourcesOwnWhitelist() {
+        // AdultEmbed 播放页（含 pornalizer 镜像）
+        assertTrue(HavenSearch.isOpenableUrl("https://adultembed.com/player/embed/12345/"))
+        assertTrue(HavenSearch.isOpenableUrl("https://pornalizer.app/player/embed/12345/"))
+        // Perverzija 作品页与资料页
+        assertTrue(HavenSearch.isOpenableUrl("https://tube.perverzija.com/scene/some-slug/"))
+        assertTrue(HavenSearch.isOpenableUrl("https://db.perverzija.com/scene/some-slug/"))
+    }
+
+    @Test
+    fun openableUrl_rejectsOldCardsAndForeignHosts() {
+        // 旧会话里存下的 haven 链接：渲染期必须拦下，否则会把用户带到已易主的域名
+        assertFalse(HavenSearch.isOpenableUrl("https://hentaihaven.xxx/watch/x/episode-1/"))
+        assertFalse(HavenSearch.isOpenableUrl("https://hentaihaven.com/video/a-b/episode-1/"))
+        // 路径不在白名单内（同主机其它路径）
+        assertFalse(HavenSearch.isOpenableUrl("https://adultembed.com/logout"))
+        assertFalse(HavenSearch.isOpenableUrl("https://tube.perverzija.com/wp-admin/"))
+        // 异域、明文、空值
+        assertFalse(HavenSearch.isOpenableUrl("https://evil.example/player/embed/1/"))
+        assertFalse(HavenSearch.isOpenableUrl("http://adultembed.com/player/embed/1/"))
+        assertFalse(HavenSearch.isOpenableUrl(""))
+        assertFalse(HavenSearch.isOpenableUrl(null))
     }
 
     @Test
