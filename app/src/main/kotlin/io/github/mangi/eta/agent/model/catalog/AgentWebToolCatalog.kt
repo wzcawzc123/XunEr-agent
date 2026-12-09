@@ -24,10 +24,12 @@ internal object AgentWebToolCatalog {
                     "读结果时注意 booru_status / danbooru_status：failed 表示该图源连不上（网络问题），empty 才是这个词真的没图，两者不能混为一谈。",
             parameters = JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("query", text("所需图片的关键词，保留明确指定的 site: 域名。", ImageSearch.MAX_QUERY_LENGTH))
-                .put("source", JSONObject().put("type", "string").put("enum", JSONArray(listOf("auto", "pixiv", "booru", "danbooru", "web")))
+                .put("source", JSONObject().put("type", "string").put("enum", JSONArray(listOf("auto", "pixiv", "booru", "danbooru", "konachan", "web")))
                     .put("description", "默认 auto：先查最合适的源，结果少于 3 条时自动用 Safebooru 补量。" +
                         "用户点名 Pixiv 用 pixiv；想多找同人图用 booru（英文标签覆盖更全）；" +
-                        "需要 R-18 内容用 danbooru（匿名可取，配合 rating 参数）；若返回 danbooru_status=failed，是该源在本机连不上（网络），不要据此判断「该源没有这个角色的图」，改用 booru；只要写真/纪实/百科素材或排除 Pixiv 时用 web。"))
+                        "需要 R-18 内容用 danbooru（匿名可取，配合 rating 参数）；若返回 danbooru_status=failed，是该源在本机连不上（网络），不要据此判断「该源没有这个角色的图」，改用 booru；" +
+                        "要高清壁纸/插画用 konachan（全年龄镜像，不进 auto，只在显式指定时查；标签不分主次，搜角色可能返回群像）；" +
+                        "只要写真/纪实/百科素材或排除 Pixiv 时用 web。"))
                 .put("subject_type", JSONObject().put("type", "string").put("enum", JSONArray(listOf("acg_character", "general")))
                     .put("description", "目标是动漫、漫画或游戏里的虚构角色时填 acg_character，包括仅按角色名搜图。目标含义不确定或属于现实事物时填 general。"))
                 .put("pixiv_query", text("可选，适合 Pixiv 的常用角色标签，如フータオ、初音ミク。", PixivSearch.MAX_QUERY_LENGTH))
@@ -38,13 +40,14 @@ internal object AgentWebToolCatalog {
                     "排序仅 source=danbooru 有效（Safebooru 不支持），且该标签会原样进入查询，不要重复传。", PixivSearch.MAX_QUERY_LENGTH))
                 .put("rating", JSONObject().put("type", "string")
                     .put("enum", JSONArray(listOf("general", "sensitive", "explicit", "all")))
-                    .put("description", "仅 source=danbooru 有效：general 全年龄（默认）、sensitive 敏感、explicit R-18、all 不限。用户没明确要 R-18 时不要传 explicit。"))
+                    .put("description", "仅 source=danbooru 有效：general 全年龄（默认）、sensitive 敏感、explicit R-18、all 不限。用户没明确要 R-18 时不要传 explicit。" +
+                        "konachan 是全年龄镜像，站上没有敏感/露骨内容：给它传非 general 会被直接拒绝（返回 rating_unsupported_for_source），不要试。"))
                 .put("variants", boolean("仅 source=danbooru 有效，默认 false：过滤同一张原图的派生变体（改版/裁剪/差分，即 parent:none），避免重复图挤掉独立作品；代价是结果明显变少（全年龄约 -28%，R-18 约 -52%）。用户想看同一张图的全套变体时传 true。"))
                 .put("commons_query", text("可选，通用图源查找用最准确的名称，必要时使用英文通用名。", ImageSearch.MAX_QUERY_LENGTH))
                 .put("max_results", integer("希望返回的图片数，默认 24（上限 24）。传了 page 时本字段无效——手动分页每页固定 24 条，否则页码会错位。", 1, 24))
                 // 显式页码：Danbooru 的 offset 是 (page-1)*limit，Safebooru 的 pid 是页码本身。
                 // 都靠 App 侧换算，所以这里的 page 是统一的「用户可见第几页」（1 起）。
-                .put("page", integer("可选，直接取指定页码（从 1 开始，每页 24 张），仅 source=danbooru 和 source=booru 支持。" +
+                .put("page", integer("可选，直接取指定页码（从 1 开始，每页 24 张），仅 source=danbooru、source=booru 和 source=konachan 支持。" +
                     "用户说「第 N 页」「跳到第 N 页」时用它；传了它就只返回那一页，不读也不推进自动翻页进度。" +
                     "不传则完全沿用自动翻页（同一个 query 再调一次自动往后翻）。" +
                     "page 与 source=auto/web/pixiv 一起传会被拒绝：auto/web 没有页码概念，pixiv 暂不支持直接翻页。", 1, 1000))

@@ -26,6 +26,8 @@ internal data class ImageSearchResult(
     val booruStatus: String? = null,
     /** Danbooru 状态：ok / empty / failed / unavailable。 */
     val danbooruStatus: String? = null,
+    /** Konachan 状态：ok / empty / failed / unavailable。 */
+    val konachanStatus: String? = null,
     val notice: String? = null,
     val otherSourcesUrl: String? = null,
     /** command 预算裁剪后为 true：works 只保留前若干条。 */
@@ -105,6 +107,7 @@ internal data class ImageSearchWork(
         id.startsWith("danbooru:") -> ImageSearchSource.Danbooru
         id.startsWith("safebooru:") -> ImageSearchSource.Safebooru
         id.startsWith("commons:") -> ImageSearchSource.Commons
+        id.startsWith("konachan:") -> ImageSearchSource.Konachan
         else -> ImageSearchSource.Pixiv
     }
 
@@ -124,7 +127,7 @@ internal data class ImageSearchWork(
 
 /** 图源标识。与 [ImageSearchWork.id] 的前缀一一对应。 */
 internal enum class ImageSearchSource {
-    Pixiv, Danbooru, Safebooru, Commons,
+    Pixiv, Danbooru, Safebooru, Commons, Konachan,
 }
 
 
@@ -269,6 +272,9 @@ internal object ImageSearch {
         danbooruCount = { tag, rating, variants ->
             DanbooruSearch.count(transport, tag, rating, variants)
         },
+        konachanSearch = { tag, limit, page, variants ->
+            KonachanSearch.search(transport, tag, limit, page, variants)
+        },
     )
 
     internal fun execute(
@@ -287,6 +293,11 @@ internal object ImageSearch {
          * 只用在显式页码模式：没有它就无法把「页码越界」与「这个词真的没图」分开。
          */
         danbooruCount: ((String, DanbooruSearch.Rating, Boolean) -> Int)? = null,
+        /**
+         * Konachan 数据源（标签, 数量, 页码, 是否含变体）。默认 null = 该源不可用。
+         * 只在 source=konachan 时使用；它是独立分支，不参与 auto 与自动翻页状态机。
+         */
+        konachanSearch: ((String, Int, Int, Boolean) -> List<ImageSearchWork>)? = null,
     ): AgentModelClient.ToolResult {
         val raw = args.optString("query").trim()
         val source = args.optString("source", "auto")
@@ -318,9 +329,16 @@ internal object ImageSearch {
         val preferPixiv = !onlyBooru && !onlyDanbooru && !excluded && (explicitlyRequested || categoryMatch)
         val initial = ImageSearchResult(query.take(MAX_QUERY_LENGTH))
         if (!validQuery(query, MAX_QUERY_LENGTH) || limit !in 1..24 ||
-            source !in setOf("auto", "pixiv", "booru", "danbooru", "web")
+            source !in setOf("auto", "pixiv", "booru", "danbooru", "konachan", "web")
         ) {
             return response(initial.copy(notice = "invalid"), ok = false)
+        }
+        // ── Konachan：独立源 ────────────────────────────────────────────────
+        // 不进 auto（标签不分主次、搜角色容易返回群像、站上大量风景壁纸），
+        // 也不参与 Pixiv 类别判断与自动翻页状态机：它只有「显式页码」一种语义，
+        // 不传 page 就是第 1 页，不做跨调用去重（与影片检索同一口径）。
+        if (source == KonachanSearch.TOOL_SOURCE) {
+            return executeKonachan(args, query, initial, konachanSearch)
         }
         // ── 显式页码（手动分页）──────────────────────────────────────────────
         // 不传 page 时整段跳过，下面的自动翻页（nextPage / nextOffset / seenIds）一个字节都不动。
@@ -610,6 +628,71 @@ internal object ImageSearch {
     }
 
     /**
+     * Konachan 分支：只有「显式页码」一种语义。
+     *
+     * - 不传 page 就是第 1 页，**不做跨调用去重**（自动游标语义在这里是错的：
+     *   用户说「重新看第 1 页」必须拿到同一批）。
+     * - `rating` 对本源无意义（站上 questionable / explicit 实测各 0 条），
+     *   非 general 直接拒绝而不是静默忽略——静默忽略会让模型声称「我搜了 R-18」。
+     * - 没有总数接口，所以「页码越界」与「这个词没图」只能保守区分：
+     *   第 1 页空 = 真没图，第 1 页之外的空 = 越界（与 Safebooru 同一口径）。
+     */
+    private fun executeKonachan(
+        args: JSONObject,
+        query: String,
+        initial: ImageSearchResult,
+        konachanSearch: ((String, Int, Int, Boolean) -> List<ImageSearchWork>)?,
+    ): AgentModelClient.ToolResult {
+        val explicitPage = args.has("page")
+        val page = if (explicitPage) args.optInt("page", 0) else 1
+        if (explicitPage && page !in 1..MAX_EXPLICIT_PAGE) {
+            return response(initial.copy(notice = "page_out_of_range"), ok = false, page = page)
+        }
+        if (DanbooruSearch.Rating.parse(args.optString("rating")) != DanbooruSearch.Rating.General) {
+            return response(
+                initial.copy(notice = "rating_unsupported_for_source", konachanStatus = "unavailable"),
+                ok = false,
+                page = page.takeIf { explicitPage },
+            )
+        }
+        val search = konachanSearch ?: return response(
+            initial.copy(notice = "konachan_unavailable", konachanStatus = "unavailable"),
+            ok = false,
+            page = page.takeIf { explicitPage },
+        )
+        // 标签口径：显式 booru_query 优先，否则用 query（与 Danbooru 手动分页一致）。
+        val tag = args.optString("booru_query").trim().takeIf { validQuery(it, MAX_QUERY_LENGTH) } ?: query
+        val includeVariants = args.optBoolean("variants", false)
+        val limit = if (explicitPage) KonachanSearch.PAGE_SIZE else args.optInt("max_results", KonachanSearch.MAX_POSTS)
+        var works = emptyList<ImageSearchWork>()
+        var failed = false
+        try {
+            works = search(tag, limit, page, includeVariants).take(limit)
+        } catch (failure: WebRequestException) {
+            if (failure.code == "WEB_CANCELLED") throw failure
+            failed = true
+        } catch (_: JSONException) {
+            failed = true
+        }
+        val status = when {
+            works.isNotEmpty() -> "ok"
+            failed -> "failed"
+            else -> "empty"
+        }
+        val notice = when {
+            failed -> "konachan_failed"
+            works.isNotEmpty() -> null
+            page > 1 -> "page_out_of_range"
+            else -> "konachan_empty"
+        }
+        return response(
+            initial.copy(works = works, konachanStatus = status, notice = notice),
+            ok = !failed,
+            page = page.takeIf { explicitPage },
+        )
+    }
+
+    /**
      * 显式页码：只取指定页，完全不碰自动翻页状态。
      *
      * 三个源的实测行为（2026-12-07，设备上打真实 API）决定了这里的分支：
@@ -831,6 +914,7 @@ internal object ImageSearch {
         id.startsWith("safebooru:") -> "Safebooru"
         id.startsWith("danbooru:") -> "Danbooru"
         id.startsWith("commons:") -> "Wikimedia Commons"
+        id.startsWith("konachan:") -> "Konachan"
         else -> "Pixiv"
     }
 
@@ -843,6 +927,7 @@ internal object ImageSearch {
             // 图源状态必须对模型可见：只写进 command（卡片负载）等于模型永远看不到失败原因。
             .put("booru_status", result.booruStatus ?: JSONObject.NULL)
             .put("danbooru_status", result.danbooruStatus ?: JSONObject.NULL)
+            .put("konachan_status", result.konachanStatus ?: JSONObject.NULL)
             .put("count", result.works.size)
             .put("works", JSONArray().apply {
                 result.works.forEach { item ->
@@ -851,10 +936,11 @@ internal object ImageSearch {
                         // 只在真有数据时才写 fav/score：给没有评分的源（Safebooru/Commons/Pixiv）
                         // 塞一个 fav=0，模型会误读成「这张没人喜欢」而不是「这个源没有评分」。
                         .apply {
-                            if (item.hasPopularity) {
-                                put("fav", item.favCount)
-                                put("score", item.score)
-                            }
+                            // 只在真有数据时才写 fav / score：给没有该数据的源塞一个 0，
+                            // 模型会误读成「这张没人喜欢」而不是「这个源没有这项数据」。
+                            // Konachan 只有 score、没有 fav_count，所以两项必须各自按 >0 判。
+                            if (item.score > 0) put("score", item.score)
+                            if (item.favCount > 0) put("fav", item.favCount)
                         })
                 }
             })
