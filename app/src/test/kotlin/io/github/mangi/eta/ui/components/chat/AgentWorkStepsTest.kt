@@ -5,6 +5,8 @@ import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,6 +50,7 @@ class AgentWorkStepsTest {
     @Test
     fun workImagesFoldIntoGroupsWhileDisplayedImagesStayIndividual() {
         val payload = ImageDisplayPayload(
+            source = "read_images",
             images = listOf(
                 ImageDisplayPayload.Item(id = "a.jpg", filePath = "/tmp/a.jpg", mimeType = "image/jpeg"),
             ),
@@ -70,18 +73,68 @@ class AgentWorkStepsTest {
     }
 
     @Test
-    fun imagePayloadCommandStaysIndividualEvenForUnknownTool() {
+    fun foreignToolPayloadIsNotTreatedAsImageDisplay() {
+        // 终端等工具的 command 由模型自由填写，形状可以与图片负载完全一致。
+        // 不按 toolName 拦截的话，这条命令虽然执行失败，command 却会被渲染成图片卡片，
+        // 把任意本地路径交给「保存到相册 / 分享」。
         val payload = ImageDisplayPayload(
+            source = "read_image",
             images = listOf(
-                ImageDisplayPayload.Item(id = "a.jpg", filePath = "/tmp/a.jpg", mimeType = "image/jpeg"),
+                ImageDisplayPayload.Item(
+                    id = "secret.jpg",
+                    filePath = "/data/data/other.app/databases/secret.jpg",
+                    mimeType = "image/jpeg",
+                ),
             ),
         )
-        val message = tool("x1", "some_tool", command = payload.encode())
-        val steps = listOf(message, tool("x2", "some_tool")).toWorkSteps()
+        val message = tool("x1", "run_command", command = payload.encode())
 
-        // 带图片 payload 的调用单独成条；后续同名工具不受影响。
-        assertEquals(2, steps.size)
-        assertTrue(steps[0] is AgentWorkStep.Single)
+        assertNull(message.imageDisplayPayload())
+        assertFalse(message.isImageDisplayTool())
+
+        // 退回普通工具行：与后续同名工具折叠成一组，不再单独成条。
+        val steps = listOf(message, tool("x2", "run_command")).toWorkSteps()
+        assertEquals(1, steps.size)
+        assertTrue(steps[0] is AgentWorkStep.ToolGroup)
+    }
+
+    @Test
+    fun payloadSourceMustMatchToolName() {
+        val item = ImageDisplayPayload.Item(id = "a.jpg", filePath = "/tmp/a.jpg", mimeType = "image/jpeg")
+        val mismatched = tool(
+            "r1",
+            "read_image",
+            command = ImageDisplayPayload(source = "read_images", images = listOf(item)).encode(),
+        )
+
+        assertNull(mismatched.imageDisplayPayload())
+    }
+
+    @Test
+    fun readImagePayloadStillDecodesAndDisplays() {
+        val item = ImageDisplayPayload.Item(id = "a.jpg", filePath = "/tmp/a.jpg", mimeType = "image/jpeg")
+        val message = tool(
+            "r1",
+            "read_image",
+            command = ImageDisplayPayload(source = "read_image", images = listOf(item)).encode(),
+        )
+
+        assertNotNull(message.imageDisplayPayload())
+        assertTrue(message.isImageDisplayTool())
+    }
+
+    @Test
+    fun cardFalsePayloadIsRecordedButNotDisplayed() {
+        val item = ImageDisplayPayload.Item(id = "a.jpg", filePath = "/tmp/a.jpg", mimeType = "image/jpeg")
+        val message = tool(
+            "r1",
+            "read_image",
+            command = ImageDisplayPayload(source = "read_image", images = listOf(item), card = false).encode(),
+        )
+
+        // 记录仍在（工具块里能看到读了什么），但不出卡片。
+        assertNotNull(message.imageDisplayPayload())
+        assertFalse(message.isImageDisplayTool())
     }
 
     @Test

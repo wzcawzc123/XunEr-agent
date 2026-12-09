@@ -46,6 +46,16 @@ internal data class ImageDisplayPayload(
 
     companion object {
         const val VERSION = 1
+
+        /**
+         * 允许产生本负载的工具名；负载的 [source] 必须与之一致。
+         *
+         * `command` 通道是**所有工具共用**的（终端工具的 command 由模型自由填写），
+         * 只靠 JSON 形状无法区分「真读图负载」与「模型伪造的同形状 JSON」，
+         * 所以解码后再按来源收一道：来源不在本集合内的负载一律丢弃。
+         */
+        internal val TOOL_NAMES = setOf("read_image", "read_images")
+
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         /**
@@ -61,7 +71,7 @@ internal data class ImageDisplayPayload(
             if (!trimmed.contains("\"version\"") || !trimmed.contains("\"source\"")) return null
             return runCatching {
                 json.decodeFromString<ImageDisplayPayload>(trimmed)
-            }.getOrNull()
+            }.getOrNull()?.takeIf { it.source in TOOL_NAMES }
         }
     }
 }

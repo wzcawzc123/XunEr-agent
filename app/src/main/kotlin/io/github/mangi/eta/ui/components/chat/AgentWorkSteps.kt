@@ -1,8 +1,10 @@
 package io.github.mangi.eta.ui.components.chat
 
 import androidx.compose.runtime.Immutable
+import android.content.Context
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.media.ImageDisplayPayload
+import io.github.mangi.eta.agent.media.ImageDisplayStore
 import io.github.mangi.eta.agent.web.HavenSearch
 import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.core.AppStrings
@@ -84,10 +86,27 @@ internal fun ToolActivityMessageUi.isImageDisplayTool(): Boolean =
 
 /** 解码一次展示负载；非图片工具或解码失败返回 null。 */
 internal fun ToolActivityMessageUi.imageDisplayPayload(): ImageDisplayPayload? {
+    // 闸门一：只有读图工具能产生展示负载。command 通道是所有工具共用的，
+    // 终端等工具的 command 由模型自由填写，形状与本负载相同，
+    // 不按 toolName 拦掉就等于把「任意本地路径渲染成图片卡片」的口子敞开。
+    if (toolName !in ImageDisplayPayload.TOOL_NAMES) return null
     val raw = command ?: return null
     if (!raw.contains(IMAGE_PAYLOAD_HINT)) return null
-    return ImageDisplayPayload.decode(raw)?.takeIf { it.images.isNotEmpty() }
+    // 闸门二：负载自称的来源必须与实际工具名一致（read_image 的负载不能由 read_images 冒充）。
+    return ImageDisplayPayload.decode(raw)
+        ?.takeIf { it.source == toolName && it.images.isNotEmpty() }
 }
+
+/**
+ * 闸门三（卡片专用）：[imageDisplayPayload] 通过后，还要确认 card=true 且每张图都落在
+ * [ImageDisplayStore] 的管理目录内——只有本应用自己落盘的路径才允许被渲染、保存、分享。
+ *
+ * 不要求文件存在：被清理掉的过期图片仍要由卡片显示「已过期」占位。
+ */
+internal fun ToolActivityMessageUi.imageDisplayCardPayload(context: Context): ImageDisplayPayload? =
+    imageDisplayPayload()?.takeIf { payload ->
+        payload.card && payload.images.all { ImageDisplayStore.isManagedPath(context, it.filePath) }
+    }
 
 private const val IMAGE_PAYLOAD_HINT = "\"images\""
 

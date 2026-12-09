@@ -56,10 +56,33 @@ internal object ImageDisplayStore {
         }.getOrNull()
     }
 
-    /** 判断一个路径是否落在本 Store 管理目录内，避免误删外部文件。 */
+    /**
+     * 规范化路径是否落在 [dirCanonicalPath] 之内（**纯函数，便于测试**）。
+     *
+     * 比较时补上分隔符：只写 `startsWith(dir)` 会把 `image_display_evil/` 这类
+     * 同前缀的兄弟目录误判成"在管理目录内"。
+     */
+    internal fun isPathInside(canonicalPath: String, dirCanonicalPath: String): Boolean {
+        val dir = dirCanonicalPath.trimEnd(File.separatorChar)
+        if (dir.isEmpty()) return false
+        return canonicalPath == dir || canonicalPath.startsWith(dir + File.separator)
+    }
+
+    /**
+     * 路径是否落在本 Store 管理目录内。**不要求文件存在**——被清理掉的过期图片
+     * 仍要由卡片显示「已过期」占位，所以这里只判归属、不判存在。
+     *
+     * 卡片渲染前的闸门用它：只有本应用自己落盘的路径才允许被渲染、保存、分享。
+     * 用 [File.canonicalFile] 归一，符号链接指向外部的会被判为外部路径。
+     */
+    fun isManagedPath(context: Context, path: String): Boolean = runCatching {
+        isPathInside(File(path).canonicalFile.path, storageDir(context).canonicalPath)
+    }.getOrDefault(false)
+
+    /** 判断一个路径是否落在本 Store 管理目录内且确实存在，避免误删外部文件。 */
     fun isManagedFile(context: Context, path: String): Boolean = runCatching {
         val canonical = File(path).canonicalFile
-        canonical.isFile && canonical.path.startsWith(storageDir(context).canonicalPath)
+        canonical.isFile && isPathInside(canonical.path, storageDir(context).canonicalPath)
     }.getOrDefault(false)
 
     fun delete(context: Context, path: String): Boolean = runCatching {
