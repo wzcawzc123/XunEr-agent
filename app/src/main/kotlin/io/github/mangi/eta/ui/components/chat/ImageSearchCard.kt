@@ -127,6 +127,10 @@ internal fun imageSearchStatusResId(notice: String?, toolFailed: Boolean, hasRes
         "danbooru_empty" -> R.string.image_search_danbooru_empty
         "booru_failed" -> R.string.image_search_booru_failed
         "booru_empty" -> R.string.image_search_booru_empty
+        "konachan_failed" -> R.string.image_search_konachan_failed
+        "konachan_unavailable" -> R.string.image_search_konachan_unavailable
+        "konachan_empty" -> R.string.image_search_konachan_empty
+        "rating_unsupported_for_source" -> R.string.image_search_rating_unsupported
         "web_empty" -> R.string.image_search_empty
         "invalid" -> R.string.image_search_invalid
         "web_failed" -> R.string.image_search_web_failed
@@ -474,6 +478,7 @@ private fun PixivArtwork(
                     ImageSearchSource.Pixiv -> "Pixiv"
                     ImageSearchSource.Danbooru -> "Danbooru"
                     ImageSearchSource.Safebooru -> "Safebooru"
+                    ImageSearchSource.Konachan -> "Konachan"
                     ImageSearchSource.Commons -> stringResource(R.string.image_search_commons)
                 }
                 val details = listOfNotNull(source, work.artist.takeIf(String::isNotBlank), work.license, count)
