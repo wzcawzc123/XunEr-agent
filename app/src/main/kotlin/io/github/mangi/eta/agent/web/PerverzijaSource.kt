@@ -52,21 +52,36 @@ internal object PerverzijaSource : HavenSource {
     /**
      * 详情/播放页白名单。
      *
-     * `urls.watch` 指向 tube.perverzija.com 的作品页，`urls.page` 指向 db.perverzija.com。
-     * 都只接受这两个主机、且**排除后台路径**：
-     * /wp-admin、/wp-login.php 这类路径不能让卡片把用户带进去。
+     * 实测（2026-12-09）的真实形态：
+     *  - `urls.watch` → `https://tube.perverzija.com/<slug>/`（根下单段 slug）
+     *  - `urls.page`  → `https://db.perverzija.com/scene/<id>-<slug>`
+     *
+     * 此前是「黑名单前缀 + 原样放行」：同主机下 /logout、/account、任意嵌套路径与 query
+     * 都能被卡片带着跳；判定还用 encodedPath，`/wp%2dadmin` 这类编码变体可以绕过黑名单。
+     * 现在按主机分别用**路径白名单**，先解码再判（服务端同样会解码），
+     * 命中后丢掉 query 与 fragment。
      */
+    private val pagePath = Regex("^/scene/[0-9]+(-[a-z0-9-]{1,120})?/?$")
+    private val watchPath = Regex("^/[a-z0-9][a-z0-9-]{2,120}/?$")
+
+    /** 单段 slug 形态下仍需排除的后台/敏感入口（它们同样是单段路径）。 */
+    private val blockedRoots = listOf(
+        "/wp-admin", "/wp-login", "/wp-json", "/xmlrpc", "/logout", "/account", "/cart",
+    )
+
     internal fun safePageUrl(raw: String?): String {
         val url = HavenSearch.publicHttps(raw) ?: return ""
         val host = url.host.lowercase()
-        if (host != WATCH_HOST && host != PAGE_HOST) return ""
-        val path = url.encodedPath
-        if (path.startsWith("/wp-admin") || path.startsWith("/wp-login") ||
-            path.startsWith("/wp-json") || path.startsWith("/xmlrpc")
-        ) {
-            return ""
+        val path = runCatching { java.net.URLDecoder.decode(url.encodedPath, "UTF-8") }
+            .getOrDefault(url.encodedPath)
+            .lowercase()
+        val allowed = when (host) {
+            PAGE_HOST -> pagePath.matches(path)
+            WATCH_HOST -> watchPath.matches(path) && blockedRoots.none { path.startsWith(it) }
+            else -> false
         }
-        return url.toString()
+        if (!allowed) return ""
+        return url.newBuilder().query(null).fragment(null).build().toString()
     }
 
     internal fun buildUrl(query: String, page: Int, perPage: Int): HttpUrl? =
@@ -93,14 +108,15 @@ internal object PerverzijaSource : HavenSource {
             items += HavenItem(
                 slug = id,
                 title = item.optString("title").trim()
-                    .ifEmpty { item.optString("scene_title").trim() },
+                    .ifEmpty { item.optString("scene_title").trim() }
+                    .take(200),
                 posterUrl = HavenSearch.safePerverzijaCover(item.optString("cover")),
                 url = target,
                 sourceId = "perverzija",
                 sourceName = displayName,
                 durationSeconds = item.optInt("duration", 0).coerceAtLeast(0),
                 performers = performersOf(item),
-                studio = item.optJSONObject("studio")?.optString("name").orEmpty().trim(),
+                studio = item.optJSONObject("studio")?.optString("name").orEmpty().trim().take(80),
                 playable = false,
             )
         }

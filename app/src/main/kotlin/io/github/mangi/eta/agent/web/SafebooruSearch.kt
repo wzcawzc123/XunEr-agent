@@ -40,6 +40,19 @@ internal object SafebooruSearch {
     internal fun isTrustworthy(response: WebHttpResponse): Boolean =
         response.isTrustworthyFrom(api.host)
 
+    /**
+     * 只接受 safebooru.org 自己的图片主机。
+     *
+     * 实测（2026-12-09）：`file_url` 与 `preview_url` 都在 `safebooru.org`。
+     * 此前这两个字段原样塞进作品，响应数据可以把它们指向**任意公网 https 主机**
+     * （加载器只挡内网，不挡公网）——等于跟踪像素 + 泄露设备 IP 与 UA。
+     */
+    private fun safebooruImageUrl(raw: String?): String? {
+        val url = ImageSearch.publicHttps(raw ?: return null) ?: return null
+        val host = url.host.lowercase().trimEnd('.')
+        return if (host == "safebooru.org" || host.endsWith(".safebooru.org")) url.toString() else null
+    }
+
     /** 直接把用户输入转成候选英文标签：保留字母数字下划线与括号，其余分隔符转下划线。 */
     internal fun candidateTags(raw: String): List<String> {
         val normalized = raw.trim().lowercase()
@@ -100,12 +113,16 @@ internal object SafebooruSearch {
         return parse(JSONArray(body), limit, tag)
     }
 
+    /** 单测入口：把 private 的 [parse] 暴露成 internal（与 DanbooruSearch 同一做法）。 */
+    internal fun parseForTest(array: JSONArray, limit: Int, searchTag: String): List<ImageSearchWork> =
+        parse(array, limit, searchTag)
+
     private fun parse(array: JSONArray, limit: Int, searchTag: String): List<ImageSearchWork> = buildList {
         for (index in 0 until array.length()) {
             if (size >= limit) break
             val post = array.optJSONObject(index) ?: continue
-            val fileUrl = post.optString("file_url").takeIf { it.isNotBlank() } ?: continue
-            val previewUrl = post.optString("preview_url").ifBlank { fileUrl }
+            val fileUrl = safebooruImageUrl(post.optString("file_url")) ?: continue
+            val previewUrl = safebooruImageUrl(post.optString("preview_url")) ?: fileUrl
             val postId = post.optLong("id")
             if (postId <= 0L) continue
             val id = postId.toString()
@@ -114,8 +131,9 @@ internal object SafebooruSearch {
                 ImageSearchWork(
                     id = "safebooru:$id",
                     // 标题优先锚定本次搜索词；Safebooru 本身没有作品名字段。
-                    title = titleFromTags(tags, id, searchTag),
-                    artist = artistFromTags(tags),
+                    // tags 是整条扁平标签串，必须截断（与 Commons / Pixiv 同一口径）。
+                    title = titleFromTags(tags, id, searchTag).take(160),
+                    artist = artistFromTags(tags).take(80),
                     thumbnail = previewUrl,
                     pages = 1,
                     width = post.optInt("width"),

@@ -166,6 +166,19 @@ internal object DanbooruSearch {
     }
 
     /**
+     * 只接受 donmai.us 自己的图片主机。
+     *
+     * 实测（2026-12-09）：`large_file_url` 与 `file_url` 都在 `cdn.donmai.us`。
+     * 此前这两个字段是原样塞进作品的，响应数据可以把缩略图/原图指向**任意公网 https 主机**
+     * （加载器只挡内网，不挡公网）——等于跟踪像素 + 泄露设备 IP 与 UA。
+     */
+    private fun danbooruImageUrl(raw: String?): String? {
+        val url = ImageSearch.publicHttps(raw ?: return null) ?: return null
+        val host = url.host.lowercase().trimEnd('.')
+        return if (host == "cdn.donmai.us" || host.endsWith(".donmai.us")) url.toString() else null
+    }
+
+    /**
      * 单测入口：把 private 的 [parse] 暴露成 internal，让 ImageSearchPopularityTest 能在不联网的
      * 前提下断言字段映射（尤其是新增的 score / fav_count）。
      *
@@ -181,17 +194,19 @@ internal object DanbooruSearch {
             val postId = post.optLong("id")
             if (postId <= 0L) continue
             // 缩略图优先用 sample（约 850px），180x180 的 preview 在卡片里会糊；
-            // 两者都取不到就跳过这条——没有可加载的图 URL，卡片渲染不出来。
-            val imageUrl = post.optString("large_file_url").ifBlank { post.optString("preview_file_url") }
-                .takeIf { it.isNotBlank() } ?: continue
-            val original = post.optString("file_url").takeIf { it.isNotBlank() }
+            // 两者都取不到（或主机不在白名单）就跳过这条——没有可加载的图 URL，卡片渲染不出来。
+            val imageUrl = danbooruImageUrl(post.optString("large_file_url"))
+                ?: danbooruImageUrl(post.optString("preview_file_url"))
+                ?: continue
+            val original = danbooruImageUrl(post.optString("file_url"))
             val characters = post.optString("tag_string_character").orEmpty()
             add(
                 ImageSearchWork(
                     id = "danbooru:$postId",
-                    title = titleFromCharacters(characters, searchTag, postId),
+                    title = titleFromCharacters(characters, searchTag, postId).take(160),
                     // Danbooru 有明确的作者标签，不像 Safebooru 只能留空。
-                    artist = post.optString("tag_string_artist").orEmpty().replace('_', ' '),
+                    // 多画师标签会整串拼进来，必须截断（与 Commons / Pixiv 同一口径）。
+                    artist = post.optString("tag_string_artist").orEmpty().replace('_', ' ').take(80),
                     thumbnail = imageUrl,
                     pages = 1,
                     width = post.optInt("image_width"),
