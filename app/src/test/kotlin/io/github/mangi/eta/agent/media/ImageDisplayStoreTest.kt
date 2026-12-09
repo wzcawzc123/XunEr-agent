@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.media
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -113,5 +114,34 @@ class ImageDisplayStoreTest {
 
         // 纯决策：文件仍在磁盘上
         assertTrue(old.exists())
+    }
+
+    @Test
+    fun pathInsideAcceptsManagedFilesAndRejectsSiblings() {
+        val dir = "/data/user/0/io.github.mangi.eta/files/image_display"
+
+        assertTrue(ImageDisplayStore.isPathInside("$dir/a.jpg", dir))
+        assertTrue(ImageDisplayStore.isPathInside("$dir/nested/a.jpg", dir))
+        // 目录自身也算在内（规范化后不会走到这里，防御性覆盖）
+        assertTrue(ImageDisplayStore.isPathInside(dir, dir))
+
+        // 同前缀的兄弟目录不能被误判成"在管理目录内"
+        assertFalse(ImageDisplayStore.isPathInside("/data/user/0/io.github.mangi.eta/files/image_display_evil/a.jpg", dir))
+        // 父目录与无关目录
+        assertFalse(ImageDisplayStore.isPathInside("/data/user/0/io.github.mangi.eta/files", dir))
+        assertFalse(ImageDisplayStore.isPathInside("/data/data/other.app/databases/secret.jpg", dir))
+    }
+
+    @Test
+    fun pathInsideToleratesTrailingSeparatorOnDir() {
+        val dir = "/a/b/image_display"
+        assertTrue(ImageDisplayStore.isPathInside("$dir/x.png", "$dir/"))
+        assertFalse(ImageDisplayStore.isPathInside("/a/b/image_display_evil/x.png", "$dir/"))
+    }
+
+    @Test
+    fun pathInsideRejectsEmptyDir() {
+        assertFalse(ImageDisplayStore.isPathInside("/anything", ""))
+        assertFalse(ImageDisplayStore.isPathInside("/anything", "/"))
     }
 }

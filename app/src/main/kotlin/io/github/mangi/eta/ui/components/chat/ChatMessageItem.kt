@@ -69,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
@@ -288,6 +289,9 @@ internal fun ChatMessageItem(
     onSelectReplyCandidate: (String, Int) -> Unit = { _, _ -> },
     onEditGeneratedImage: ((String) -> Unit)? = null,
 ) {
+    // 图片卡片渲染前要核对落盘路径归属（只有本应用 image_display 目录内的路径才允许渲染），
+    // 所以这里取一次 Context 传给闸门。
+    val context = LocalContext.current
     when (message) {
         is UserMessageUi -> UserMessageBubble(
             message = message,
@@ -378,8 +382,9 @@ internal fun ChatMessageItem(
                 modifier = modifier,
             )
             // 工具读取的图片（read_image 等）：只有模型判定「这张要给人看」（card=true）
-            // 才走图片卡片；card=false 的图作为普通工具行，在工作过程里显示记录。
-            message.imageDisplayPayload()?.card == true -> ImageMessageCard(
+            // 且每张图都确实落在本应用落盘目录内才走图片卡片；
+            // 其余情况（card=false、来源与工具名不符、路径在管理目录外）一律退回普通工具行。
+            message.imageDisplayCardPayload(context) != null -> ImageMessageCard(
                 message = message,
                 imagePreviewer = LocalChatImagePreviewer.current,
                 modifier = modifier,

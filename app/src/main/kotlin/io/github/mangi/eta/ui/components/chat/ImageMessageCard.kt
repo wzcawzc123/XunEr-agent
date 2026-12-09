@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
 import io.github.mangi.eta.agent.media.ImageDisplayPayload
+import io.github.mangi.eta.agent.media.ImageDisplayStore
 import io.github.mangi.eta.ui.components.ChatImagePreviewer
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import top.yukonga.miuix.kmp.basic.Icon
@@ -72,11 +73,14 @@ internal fun ImageMessageCard(
     imagePreviewer: ChatImagePreviewer?,
     modifier: Modifier = Modifier,
 ) {
-    val payload = remember(message.command) { ImageDisplayPayload.decode(message.command) }
+    // 走与分发同一套闸门（工具名 + 负载来源），不在卡片里另起一套解码逻辑。
+    val payload = remember(message.command, message.toolName) { message.imageDisplayPayload() }
     val items = payload?.images.orEmpty()
     if (items.isEmpty()) return
 
     val context = LocalContext.current
+    // 纵深防御：即使将来新增调用点绕过了分发闸门，也不渲染管理目录之外的路径。
+    if (!items.all { ImageDisplayStore.isManagedPath(context, it.filePath) }) return
     val haptics = LocalHapticFeedback.current
     val paths = remember(items) { items.map { it.filePath } }
     val messageId = message.id

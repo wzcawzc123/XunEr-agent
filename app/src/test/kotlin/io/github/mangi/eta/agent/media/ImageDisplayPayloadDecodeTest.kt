@@ -44,4 +44,23 @@ class ImageDisplayPayloadDecodeTest {
         assertNotNull(decoded)
         assertEquals(original.images, decoded!!.images)
     }
+
+    @Test
+    fun rejectsPayloadFromUnknownSource() {
+        // command 通道是所有工具共用的：终端工具的 command 由模型自由填写，
+        // 形状可以与本负载完全一致，所以来源不在白名单内的一律丢弃。
+        val foreign = """{"version":1,"source":"run_command","images":[{"id":"a.jpg","filePath":"/data/data/other.app/secret.jpg"}]}"""
+        assertNull(ImageDisplayPayload.decode(foreign))
+
+        val blank = """{"version":1,"source":"","images":[{"id":"a.jpg","filePath":"/tmp/a.jpg"}]}"""
+        assertNull(ImageDisplayPayload.decode(blank))
+    }
+
+    @Test
+    fun acceptsEveryKnownToolSource() {
+        for (source in ImageDisplayPayload.TOOL_NAMES) {
+            val raw = """{"version":1,"source":"$source","images":[{"id":"a.jpg","filePath":"/tmp/a.jpg"}]}"""
+            assertNotNull("来源 $source 应被接受", ImageDisplayPayload.decode(raw))
+        }
+    }
 }
