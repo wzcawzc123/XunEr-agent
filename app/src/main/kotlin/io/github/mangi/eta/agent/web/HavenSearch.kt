@@ -227,7 +227,6 @@ internal object HavenSearch {
         return if (isVideoHost(url.host)) url.toString() else ""
     }
 
-    /** source 参数解析：非法值返回 null（调用方转 invalid），未知值不放行。 */
     /**
      * source 参数归一化。用 [sources] 校验而不是硬编码三处——加新源时只需往列表里加一项，
      * 这里不会漏改（硬编码曾导致新增源被静默拒绝）。

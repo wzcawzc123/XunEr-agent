@@ -49,10 +49,10 @@
     <string name="haven_search_failed">Search service unreachable — network or server problem, not a sign of no results</string>
     <string name="haven_search_unavailable">Search service returned an unexpected response</string>
     <string name="haven_search_invalid">Invalid parameters — check the query, page and page count</string>
-    <string name="haven_search_more">Show %1$d more</string>
-    <string name="haven_search_less">Collapse</string>
-    <string name="haven_search_untrusted">External result</string>
     <string name="haven_search_cn">中</string>
     <string name="haven_search_meta_only">Metadata only</string>
-    <string name="haven_search_meta_hint">Metadata source, playback not guaranteed</string>
+    <string name="haven_search_status_ok">has results</string>
+    <string name="haven_search_status_empty">no results</string>
+    <string name="haven_search_status_failed">unreachable</string>
+    <string name="haven_search_status_unavailable">unavailable</string>
 </resources>
