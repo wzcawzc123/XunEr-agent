@@ -2,7 +2,6 @@ package io.github.mangi.eta.agent.web
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,10 +9,11 @@ import org.junit.Test
 /**
  * Eporner 源的纯函数契约。
  *
- * 三个必须锁死的坑（都是实测踩到的）：
+ * 必须锁死的坑（都是实测踩到的）：
  *  1. **空 query 会返回全库**（total_count 100000）——必须硬拒，不是「没结果」；
  *  2. 播放页只接受 `/embed/{字母数字}/`，同主机其它路径一律拒绝；
- *  3. 抽样约 40~48% 的结果同时带真人关键词，必须按 keywords 过滤并如实计数。
+ *  3. **不做任何内容过滤**：keywords 无法可靠区分动画与真人（amateur / homemade / cosplay
+ *     在明显是动画的条目上同样出现），首版按它们过滤时真机验证第一页 6 条被全部判掉。
  */
 class EpornerSourceTest {
 
@@ -121,19 +121,6 @@ class EpornerSourceTest {
         )
     }
 
-    // ── 真人内容过滤 ────────────────────────────────────────────────────
-
-    @Test
-    fun isLiveAction_matchesWholeWordsOnly() {
-        assertTrue(EpornerSource.isLiveAction("amateur, homemade, hentai"))
-        assertTrue(EpornerSource.isLiveAction("cosplay"))
-        assertTrue(EpornerSource.isLiveAction("hentai, pov, big dick"))
-        assertFalse(EpornerSource.isLiveAction("cartoon, animated, hentai"))
-        // 整词匹配：povray 不该被 pov 命中
-        assertFalse(EpornerSource.isLiveAction("povray, hentai"))
-        assertFalse(EpornerSource.isLiveAction(""))
-    }
-
     // ── 解析 ────────────────────────────────────────────────────────────
 
     @Test
@@ -154,11 +141,12 @@ class EpornerSourceTest {
         assertEquals(0, item.likeCount)
         assertEquals(HavenStatus.OK, result.status)
         assertTrue(result.hasNextPage)
-        assertEquals(0, result.droppedCount)
     }
 
     @Test
-    fun parse_dropsLiveActionAndCountsThem() {
+    fun parse_keepsEverythingIncludingLiveActionLookingKeywords() {
+        // 按用户决定（2026-12-10）不做任何内容过滤：keywords 无法可靠区分动画与真人，
+        // 首版按 amateur/homemade/cosplay 过滤时，真机验证第一页 6 条被全部判掉。
         val result = EpornerSource.parse(
             body(
                 video(id = "aaaaaaaaaaa", keywords = "amateur, homemade, hentai"),
@@ -168,8 +156,11 @@ class EpornerSourceTest {
             perPage = 24,
         )!!
 
-        assertEquals(listOf("bbbbbbbbbbb"), result.items.map { it.slug })
-        assertEquals(2, result.droppedCount)
+        assertEquals(
+            listOf("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"),
+            result.items.map { it.slug },
+        )
+        assertEquals(HavenStatus.OK, result.status)
     }
 
     @Test
@@ -193,14 +184,6 @@ class EpornerSourceTest {
         )!!
 
         assertTrue(result.items.isEmpty())
-    }
-
-    @Test
-    fun parse_reportsEmptyWhenEverythingWasFiltered() {
-        val result = EpornerSource.parse(body(video(keywords = "amateur")), perPage = 24)!!
-
-        assertEquals(HavenStatus.EMPTY, result.status)
-        assertEquals(1, result.droppedCount)
     }
 
     @Test
@@ -247,7 +230,7 @@ class EpornerSourceTest {
     }
 
     @Test
-    fun contentReportsEpornerStatusAndFilteredCount() {
+    fun contentReportsEpornerStatus() {
         val content = HavenSearch.contentOf(
             HavenSearchResult(
                 query = "sister",
@@ -256,19 +239,11 @@ class EpornerSourceTest {
                     HavenItem(slug = "x", title = "t", url = "https://www.eporner.com/embed/x/", sourceId = "eporner"),
                 ),
                 epornerStatus = HavenStatus.OK,
-                filteredOut = 12,
             ),
         )
 
         assertEquals("ok", content.getString("eporner_status"))
-        assertEquals(12, content.getInt("filtered_out"))
-    }
-
-    @Test
-    fun contentOmitsFilteredCountWhenNothingWasFiltered() {
-        val content = HavenSearch.contentOf(HavenSearchResult(query = "x", source = "adultembed"))
-
+        // 不过滤，所以不再有 filtered_out 字段
         assertFalse(content.has("filtered_out"))
-        assertNotNull(content.get("eporner_status"))
     }
 }

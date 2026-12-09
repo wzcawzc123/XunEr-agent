@@ -18,11 +18,6 @@ internal data class HavenSourceResult(
     val items: List<HavenItem> = emptyList(),
     val status: String = HavenStatus.OK,
     val hasNextPage: Boolean = false,
-    /**
-     * 本页被源侧净化规则丢掉的条数（Eporner 的真人内容过滤）。
-     * Aggregator 会把它写进 content，避免模型把「过滤后只剩 N 条」说成「一共只有 N 条」。
-     */
-    val droppedCount: Int = 0,
 )
 
 /** 状态取值。模型与卡片都按这些字符串判断，不要就地造新值。 */
