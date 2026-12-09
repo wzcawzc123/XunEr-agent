@@ -32,6 +32,14 @@ internal object SafebooruSearch {
     /** 每页固定条数：pid 的步长必须与它一致，否则 limit 一变页码就与条目位置错位。 */
     private const val PAGE_SIZE = 24
 
+    /**
+     * 响应是否可信：未截断且终态主机仍是 Safebooru。
+     *
+     * 传输层会手动跟随重定向且不限制目标主机/协议，所以这里必须自己确认终态。
+     */
+    internal fun isTrustworthy(response: WebHttpResponse): Boolean =
+        response.isTrustworthyFrom(api.host)
+
     /** 直接把用户输入转成候选英文标签：保留字母数字下划线与括号，其余分隔符转下划线。 */
     internal fun candidateTags(raw: String): List<String> {
         val normalized = raw.trim().lowercase()
@@ -83,7 +91,7 @@ internal object SafebooruSearch {
             headers = mapOf("User-Agent" to ImageSearch.USER_AGENT),
             maxBytes = 512 * 1024,
         )
-        if (response.status != 200 || response.truncated) {
+        if (response.status != 200 || !isTrustworthy(response)) {
             throw WebRequestException("IMAGE_SOURCE_UNAVAILABLE", "Safebooru 暂不可用", response.status)
         }
         val body = response.bytes.toString(Charsets.UTF_8).trim()

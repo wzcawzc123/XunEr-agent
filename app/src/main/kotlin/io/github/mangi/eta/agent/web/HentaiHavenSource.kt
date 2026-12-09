@@ -27,6 +27,17 @@ internal object HentaiHavenSource : HavenSource {
     private const val MAX_PAGE = 200
     private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
+    /**
+     * 响应是否可信：未截断且终态主机仍是 [BASE_URL] 的主机。
+     *
+     * 主机从 [BASE_URL] 推导，所以「换域名只改那一行」依然成立。
+     * 传输层会手动跟随重定向且不限制目标主机/协议（见 [isFromHost]），这里自己确认终态。
+     */
+    internal fun isTrustworthy(response: WebHttpResponse): Boolean {
+        val host = BASE_URL.toHttpUrlOrNull()?.host ?: return false
+        return response.isTrustworthyFrom(host)
+    }
+
     internal fun buildUrl(query: String, page: Int, perPage: Int): HttpUrl? =
         BASE_URL.toHttpUrlOrNull()?.newBuilder()
             ?.addPathSegments("api/search")
@@ -79,6 +90,8 @@ internal object HentaiHavenSource : HavenSource {
                 },
             )
         }
+        // 截断或终态主机跑偏（上游重定向）都归 unavailable：结构不可信，不能当 JSON 解析。
+        if (!isTrustworthy(response)) return HavenSourceResult(status = HavenStatus.UNAVAILABLE)
         return parse(String(response.bytes, Charsets.UTF_8), perPage)
             ?: HavenSourceResult(status = HavenStatus.UNAVAILABLE)
     }

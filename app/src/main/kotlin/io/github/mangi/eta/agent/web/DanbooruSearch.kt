@@ -40,6 +40,19 @@ internal object DanbooruSearch {
     const val MAX_POSTS = 24
 
     /**
+     * 响应是否可信：未截断且终态主机仍是 Danbooru。
+     *
+     * 传输层会手动跟随重定向且不限制目标主机/协议，所以这里必须自己确认终态——
+     * 上游一个 302 就能把请求带进内网或降级成明文 http。
+     */
+    internal fun isTrustworthy(response: WebHttpResponse): Boolean =
+        response.isTrustworthyFrom(api.host)
+
+    /** 计数接口的同一道校验（与 [isTrustworthy] 同域，但按各自 base URL 取主机）。 */
+    internal fun isCountTrustworthy(response: WebHttpResponse): Boolean =
+        response.isTrustworthyFrom(counts.host)
+
+    /**
      * 分级。**默认 [General]**——R-18 必须显式要求，不能被默认搜出来。
      *
      * 注意 Danbooru 只有三档：g(eneral) / s(ensitive) / e(xplicit)，
@@ -84,7 +97,7 @@ internal object DanbooruSearch {
             headers = mapOf("User-Agent" to ImageSearch.USER_AGENT),
             maxBytes = 1024 * 1024,
         )
-        if (response.status != 200 || response.truncated) {
+        if (response.status != 200 || !isTrustworthy(response)) {
             throw WebRequestException("IMAGE_SOURCE_UNAVAILABLE", "Danbooru 暂不可用", response.status)
         }
         val body = response.bytes.toString(Charsets.UTF_8).trim()
@@ -144,7 +157,7 @@ internal object DanbooruSearch {
             headers = mapOf("User-Agent" to ImageSearch.USER_AGENT),
             maxBytes = 64 * 1024,
         )
-        if (response.status != 200 || response.truncated) {
+        if (response.status != 200 || !isCountTrustworthy(response)) {
             throw WebRequestException("IMAGE_SOURCE_UNAVAILABLE", "Danbooru 计数接口暂不可用", response.status)
         }
         val body = response.bytes.toString(Charsets.UTF_8).trim()

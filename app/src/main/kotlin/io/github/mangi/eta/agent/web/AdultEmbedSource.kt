@@ -41,6 +41,15 @@ internal object AdultEmbedSource : HavenSource {
     /** 搜索结果里播放页路径的合法形态。 */
     private val playerPath = Regex("^/player/embed/(\\d{1,20})/?$")
 
+    /**
+     * 响应是否可信：未截断且终态主机仍是本源的 API 主机。
+     *
+     * 传输层会手动跟随重定向且不限制目标主机/协议（见 [isFromHost]），
+     * 所以「base URL 硬编码」不等于请求不会跑偏，这里自己确认终态。
+     */
+    internal fun isTrustworthy(response: WebHttpResponse): Boolean =
+        response.isTrustworthyFrom(HOST)
+
     // ── 可单测的纯函数 ────────────────────────────────────────────────────
 
     /**
@@ -150,6 +159,8 @@ internal object AdultEmbedSource : HavenSource {
                 status = if (response.status == 404) HavenStatus.UNAVAILABLE else HavenStatus.FAILED,
             )
         }
+        // 截断或终态主机跑偏（上游重定向）都归 unavailable：结构不可信，不能当 JSON 解析。
+        if (!isTrustworthy(response)) return HavenSourceResult(status = HavenStatus.UNAVAILABLE)
         return parse(String(response.bytes, Charsets.UTF_8))
             ?: HavenSourceResult(status = HavenStatus.UNAVAILABLE)
     }
