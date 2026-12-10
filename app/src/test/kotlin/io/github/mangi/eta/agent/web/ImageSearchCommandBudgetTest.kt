@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
 
 /**
  * ImageSearch 的 command 预算契约。
@@ -61,5 +62,32 @@ class ImageSearchCommandBudgetTest {
         assertFalse(decoded!!.worksTruncated)
         assertEquals(24, decoded.works.size)
         assertEquals(result, decoded)
+    }
+
+    @Test
+    fun contentDisclosesTruncationSoModelDoesNotOverclaim() {
+        // 真机实测过的问题：模型看到 count=24 就说「24 张」，而卡片只画了 18 张（command 预算裁剪）。
+        // content 必须与 command 用同一份，并如实标注裁剪，否则模型会描述卡片上不存在的图。
+        val result = ImageSearch.execute(
+            args = JSONObject().put("query", "landscape").put("source", "danbooru").put("max_results", 24),
+            pixivEnabled = true,
+            pixivSearch = { _, _ -> error("source=danbooru 不应调用 Pixiv") },
+            commonsSearch = { _, _, _ -> error("source=danbooru 不应调用 Commons") },
+            webSearch = null,
+            booruSearch = { _, _, _ -> error("source=danbooru 不应调用 Safebooru") },
+            danbooruSearch = { _, _, _, _ -> List(24) { work(it, thumbnailChars = 1_500) } },
+        )
+
+        val content = JSONObject(result.content)
+        assertTrue("裁剪必须对模型可见", content.getBoolean("works_truncated"))
+        assertEquals(24, content.getInt("total_works"))
+        val shown = content.getInt("count")
+        assertTrue("content 的 count 必须小于完整条数", shown in 1..23)
+
+        // content 与 command 必须一致：卡片画的就是 content 里这些
+        val decoded = ImageSearchResult.decode(result.command)
+        assertNotNull("command 必须是完整可解析的 JSON", decoded)
+        assertEquals(shown, decoded!!.works.size)
+        assertTrue(decoded.worksTruncated)
     }
 }

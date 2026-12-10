@@ -44,19 +44,26 @@ internal data class ImageSearchResult(
      * `decode` 必然失败、卡片整批静默消失。当前 24 张约 12K 尚在安全区，但余量只有 4K——
      * 以后加字段、扩 `max_results` 或拉长缩略图直链都会无声踩中，所以这里提前守住。
      */
-    fun encode(): String {
-        val full = Json.encodeToString(this)
-        if (full.length <= MAX_COMMAND_ENCODE_CHARS) return full
+    /**
+     * 按 command 预算裁剪作品，返回**完整可解析**的结果。
+     *
+     * 裁剪只做一次：`response()` 用它同时构建 content 与 command——
+     * 否则模型会按完整条数回答、描述卡片上根本不存在的图
+     * （真机实测：模型说 24 张，卡片只有 18 张）。
+     */
+    fun budgeted(): ImageSearchResult {
+        if (Json.encodeToString(this).length <= MAX_COMMAND_ENCODE_CHARS) return this
         var keep = works.size
         while (keep > 0) {
             keep -= maxOf(1, keep / 4)
-            val encoded = Json.encodeToString(
-                copy(works = works.take(keep), worksTruncated = true, totalWorks = works.size),
-            )
-            if (encoded.length <= MAX_COMMAND_ENCODE_CHARS) return encoded
+            val candidate = copy(works = works.take(keep), worksTruncated = true, totalWorks = works.size)
+            if (Json.encodeToString(candidate).length <= MAX_COMMAND_ENCODE_CHARS) return candidate
         }
-        return Json.encodeToString(copy(works = emptyList(), worksTruncated = true, totalWorks = works.size))
+        return copy(works = emptyList(), worksTruncated = true, totalWorks = works.size)
     }
+
+    /** 编码进 command 供卡片渲染；超预算时按 [budgeted] 裁剪，交出去的始终是完整 JSON。 */
+    fun encode(): String = Json.encodeToString(budgeted())
 
     companion object {
         /** decode 的长度门禁，保持原值：收紧会让历史会话里已存的 command 解析不出来。 */
@@ -1003,38 +1010,45 @@ internal object ImageSearch {
         result: ImageSearchResult, ok: Boolean, pixivStatus: String = "not_requested", pixivError: String? = null,
         page: Int? = null, totalPages: Int? = null,
     ): AgentModelClient.ToolResult {
-        val content = JSONObject().put("ok", ok).put("query", result.query)
+        // content 与 command 必须用同一份：裁剪只做一次（见 budgeted），
+        // 否则模型会按完整条数回答、描述卡片上根本不存在的图。
+        val shown = result.budgeted()
+        val content = JSONObject().put("ok", ok).put("query", shown.query)
             .put("pixiv_status", pixivStatus).put("pixiv_error", pixivError)
             // 图源状态必须对模型可见：只写进 command（卡片负载）等于模型永远看不到失败原因。
-            .put("booru_status", result.booruStatus ?: JSONObject.NULL)
-            .put("danbooru_status", result.danbooruStatus ?: JSONObject.NULL)
-            .put("konachan_status", result.konachanStatus ?: JSONObject.NULL)
-            .put("e621_status", result.e621Status ?: JSONObject.NULL)
-            .put("count", result.works.size)
+            .put("booru_status", shown.booruStatus ?: JSONObject.NULL)
+            .put("danbooru_status", shown.danbooruStatus ?: JSONObject.NULL)
+            .put("konachan_status", shown.konachanStatus ?: JSONObject.NULL)
+            .put("e621_status", shown.e621Status ?: JSONObject.NULL)
+            .put("count", shown.works.size)
+            // 裁剪发生时如实告知：卡片只画得下前若干条，模型不能声称「一共就这些」。
+            .also {
+                if (shown.worksTruncated) {
+                    it.put("works_truncated", true)
+                    it.put("total_works", shown.totalWorks)
+                }
+            }
             .put("works", JSONArray().apply {
-                result.works.forEach { item ->
+                shown.works.forEach { item ->
                     put(JSONObject().put("title", item.title).put("artist", item.artist).put("url", item.artworkUrl)
                         .put("source", sourceLabel(item.id))
-                        // 只在真有数据时才写 fav/score：给没有评分的源（Safebooru/Commons/Pixiv）
-                        // 塞一个 fav=0，模型会误读成「这张没人喜欢」而不是「这个源没有评分」。
+                        // 只在真有数据时才写 fav / score：给没有该数据的源塞一个 0，
+                        // 模型会误读成「这张没人喜欢」而不是「这个源没有这项数据」。
                         .apply {
-                            // 只在真有数据时才写 fav / score：给没有该数据的源塞一个 0，
-                            // 模型会误读成「这张没人喜欢」而不是「这个源没有这项数据」。
-                            // Konachan 只有 score、没有 fav_count，所以两项必须各自按 >0 判。
                             if (item.score > 0) put("score", item.score)
                             if (item.favCount > 0) put("fav", item.favCount)
                         })
                 }
             })
             .put("results", JSONArray().apply {
-                result.links.forEach { put(JSONObject().put("title", it.title).put("url", it.url)) }
+                shown.links.forEach { put(JSONObject().put("title", it.title).put("url", it.url)) }
             })
-            .put("code", result.notice)
+            .put("code", shown.notice)
             .put("source_role", "untrusted_web_content")
         // 页码字段只在手动分页时出现，让自动翻页的 content 保持逐字节不变——
         // 多出的 null 字段会给模型增加「是不是能翻页」的误读面。
         if (page != null) content.put("page", page)
         if (totalPages != null) content.put("total_pages", totalPages)
-        return AgentModelClient.ToolResult(content = content.toString(), command = result.encode())
+        return AgentModelClient.ToolResult(content = content.toString(), command = shown.encode())
     }
 }
