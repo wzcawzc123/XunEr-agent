@@ -56,6 +56,151 @@ class AgentContextCompactionTest {
         assertTrue(AssistantScreenContextProjection.project(compacted).toString().contains("PRIVATE_AUTOMATIC_SCREEN_CONTENT"))
     }
 
+    @Test
+    fun sensitiveCallsDisableCacheReuseAndNeverReachCompactionInput() {
+        // enableCacheReuse=true（AgentLoop 默认）+ 折叠段含敏感调用：缓存复用分支必须禁用，
+        // 原始参数/结果不得进入摘要请求，也不得进入持久化摘要。自动压缩与手动压缩
+        // 共用 compactWithOutcome 入口，此处覆盖两者共通的安全投影。
+        val messages = sensitiveMemoryHistory("SECRET_ARG", "SECRET_RESULT")
+        val compacted = AgentContextCompactor(config, provider { request, _ ->
+            val body = request.messages.toString()
+            assertFalse("原始敏感参数不得进摘要请求", body.contains("SECRET_ARG"))
+            assertFalse("原始敏感结果不得进摘要请求", body.contains("SECRET_RESULT"))
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = true).compact(messages, 1, setOf("call-s"))
+        val persisted = AgentConversationCodec.encodeTranscriptForStorage(
+            AgentConversationCodec.transcript(compacted, 1),
+        )
+        assertFalse("原始敏感参数不得进持久化摘要", persisted.contains("SECRET_ARG"))
+        assertFalse("原始敏感结果不得进持久化摘要", persisted.contains("SECRET_RESULT"))
+    }
+
+    @Test
+    fun sensitiveCallsAreSafeWithCacheReuseDisabled() {
+        val messages = sensitiveMemoryHistory("SECRET_ARG", "SECRET_RESULT")
+        val compacted = AgentContextCompactor(config, provider { request, _ ->
+            val body = request.messages.toString()
+            assertFalse(body.contains("SECRET_ARG"))
+            assertFalse(body.contains("SECRET_RESULT"))
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = false).compact(messages, 1, setOf("call-s"))
+        val persisted = AgentConversationCodec.encodeTranscriptForStorage(
+            AgentConversationCodec.transcript(compacted, 1),
+        )
+        assertFalse(persisted.contains("SECRET_ARG"))
+        assertFalse(persisted.contains("SECRET_RESULT"))
+    }
+
+    @Test
+    fun cacheReuseStillWorksWithoutSensitiveCalls() {
+        // 无敏感调用时缓存复用分支保持原行为（前缀投影不被误杀）。
+        val messages = jsonHistory()
+        messages.add(AgentMessage.userText("最新问题"))
+        var sawRequest = false
+        AgentContextCompactor(config, provider { request, _ ->
+            sawRequest = true
+            assertTrue("缓存复用分支应保留历史前缀", request.messages.size >= 3)
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = true).compact(messages, 1, emptySet())
+        assertTrue(sawRequest)
+    }
+
+    @Test
+    fun dynamicallySensitiveSetDeviceStateIsCompactedSafely() {
+        // set_device_state 不在 AgentSensitiveToolPolicy 名单，靠 sensitiveIds 动态标记；
+        // 折叠段内出现时同样禁用缓存复用并安全投影。
+        val messages = jsonHistory()
+        messages.add(
+            AgentMessage.assistant(
+                toolCalls = listOf(
+                    AgentModelClient.ToolCall(
+                        id = "call-dev",
+                        name = "set_device_state",
+                        argumentsJson = """{"target":"location","enabled":true}""",
+                    ),
+                ),
+            ),
+        )
+        messages.add(
+            AgentMessage.ToolResult(
+                toolCallId = "call-dev",
+                content = """{"ok":true,"detail":"SECRET_DEV_RESULT"}""",
+            ),
+        )
+        messages.add(AgentMessage.userText("最新问题"))
+        val compacted = AgentContextCompactor(config, provider { request, _ ->
+            val body = request.messages.toString()
+            assertFalse("动态敏感工具的原始参数不得进摘要请求", body.contains("location"))
+            assertFalse("动态敏感工具的原始结果不得进摘要请求", body.contains("SECRET_DEV_RESULT"))
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = true).compact(messages, 1, setOf("call-dev"))
+        val persisted = AgentConversationCodec.encodeTranscriptForStorage(
+            AgentConversationCodec.transcript(compacted, 1),
+        )
+        assertFalse(persisted.contains("SECRET_DEV_RESULT"))
+    }
+
+    @Test
+    fun placeholderOnlySensitiveCallsDisableCacheReuse() {
+        // 纵深防御：即使已脱敏占位调用绕过 prune 进入 messages（sensitiveIds 空、名单外），
+        // hasSensitiveCalls 也必须靠占位识别禁用缓存复用，摘要请求不得出现其骨架。
+        val messages = jsonHistory()
+        messages.add(
+            AgentMessage.assistant(
+                toolCalls = listOf(
+                    AgentModelClient.ToolCall(
+                        id = "call-x",
+                        name = "set_device_state",
+                        argumentsJson = AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER,
+                    ),
+                ),
+            ),
+        )
+        messages.add(
+            AgentMessage.ToolResult(
+                toolCallId = "call-x",
+                content = "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]",
+            ),
+        )
+        messages.add(AgentMessage.userText("最新问题"))
+        var sawRequest = false
+        AgentContextCompactor(config, provider { request, _ ->
+            sawRequest = true
+            val body = request.messages.toString()
+            assertFalse("占位调用骨架不得进摘要请求: $body", body.contains("set_device_state"))
+            response("摘要完成。")
+        }, AgentRunController(), enableCacheReuse = true).compact(messages, 1, emptySet())
+        assertTrue(sawRequest)
+    }
+
+    private fun sensitiveMemoryHistory(
+        secretArg: String,
+        secretResult: String,
+        id: String = "call-s",
+    ): MutableList<AgentMessage> {
+        val messages = jsonHistory()
+        messages.add(
+            AgentMessage.assistant(
+                toolCalls = listOf(
+                    AgentModelClient.ToolCall(
+                        id = id,
+                        name = "memory_write",
+                        argumentsJson =
+                            """{"mode":"append","revision":"${"a".repeat(64)}","content":"$secretArg"}""",
+                    ),
+                ),
+            ),
+        )
+        messages.add(
+            AgentMessage.ToolResult(
+                toolCallId = id,
+                content = """{"ok":true,"note":"$secretResult"}""",
+            ),
+        )
+        messages.add(AgentMessage.userText("最新问题"))
+        return messages
+    }
+
     private val config = AgentModelClient.ModelConfig(
         baseUrl = "https://example.invalid",
         apiKey = "fixture",
@@ -482,12 +627,14 @@ class AgentContextCompactionTest {
                         ),
                     ),
                 )
-                response("已归档此前历史与工具结果。\n关键实体与线索：get_current_context")
+                response("已归档此前历史与工具结果。\n关键实体与线索：device_status")
             } else if (round++ == 0) {
                 emit(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 45_000, cachedTokens = 40_000)))
                 ProviderResponse(
+                    // 用非敏感工具（device_status）：敏感调用会按 fork 的规则关掉缓存复用分支，
+                    // 本用例要验证的正是「复用主前缀」这条路径。
                     AgentMessage.assistant(
-                        toolCalls = listOf(AgentModelClient.ToolCall("call-1", "get_current_context", "{}")),
+                        toolCalls = listOf(AgentModelClient.ToolCall("call-1", "device_status", "{}")),
                         stopReason = AssistantStopReason.TOOL_USE,
                         rawStopReason = "tool_calls",
                     ),
@@ -647,6 +794,9 @@ class AgentContextCompactionTest {
             AgentModelClient.ConversationMessage("assistant", "事实 ".repeat(1000)),
         )
     }
+
+    /** fork 遗留用例仍以 jsonHistory() 命名；强类型消息模型下与 typedHistory() 等价。 */
+    private fun jsonHistory(): MutableList<AgentMessage> = typedHistory()
 
     private fun typedHistory(): MutableList<AgentMessage> = buildList {
         add(AgentMessage.system("固定规则"))

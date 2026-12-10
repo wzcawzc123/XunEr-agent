@@ -96,7 +96,7 @@ internal class AgentTraceFormatter {
             "wait_for_text" -> AppStrings.get(R.string.trace_arg_wait_for_text, "等待文本出现")
             "wait_for_package" -> AppStrings.get(R.string.trace_arg_wait_for_package, "等待应用就绪")
             "open_system_panel" -> AppStrings.get(R.string.trace_arg_open_system_panel, "打开系统面板")
-            "read_image" -> AppStrings.get(R.string.trace_arg_read_image, "查看图片")
+            "read_image", "read_images" -> AppStrings.get(R.string.trace_arg_read_image, "查看图片")
             ImageGenToolCatalog.TOOL_NAME -> summarizeImageGenArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.TOOL_NAME -> summarizeSubagentArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
@@ -608,12 +608,31 @@ internal class AgentTraceFormatter {
                 add(AppStrings.get(R.string.trace_res_executed_unconfirmed, "已执行，效果未确认"))
             }
             val items = json.optJSONArray("items") ?: json.optJSONArray("results")
+            // 图片搜索的主结果在 works（results 是配套的网页链接，通常为空）。
+            // 若沿用 items/results 判定，搜到 24 张也会显示「未找到相关结果」——真机复现过。
+            val works = json.optJSONArray("works")
             val matches = json.optJSONArray("matches")
             val entries = json.optJSONArray("entries")
             val apps = json.optJSONArray("apps")
             val candidates = json.optJSONArray("candidates")
 
             when {
+                works != null -> {
+                    val count = works.length()
+                    if (count == 0) {
+                        add(AppStrings.get(R.string.trace_res_no_results, "未找到相关结果"))
+                    } else {
+                        add(
+                            AppStrings.quantity(
+                                R.plurals.trace_res_found_images,
+                                count,
+                                "找到 %1\$d 张图片",
+                                "找到 %1\$d 张图片",
+                                count,
+                            )
+                        )
+                    }
+                }
                 items != null -> {
                     val count = items.length()
                     if (count == 0) {

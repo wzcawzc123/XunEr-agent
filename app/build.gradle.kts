@@ -43,8 +43,14 @@ android {
         minSdk = 34
         targetSdk = 37
         // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
-        versionCode = 2026112501
-        versionName = "4.0.0"
+        // 5.5.0：换上游基座 bbab1b76 → 26e98351（17 提交：移除 COUI 统一 Miuix、
+        // 包边界重构、AgentLocalTools/浮窗拆分、角色会话自动标题、常亮修复等）；fork 56 提交重放。
+        // 上游移除 COUI，fork 双皮肤收敛为单 Miuix，49 个 COUI 文件在重放中收敛。
+        // 5.13.0 的 visibility 方案经真机验证后按用户要求整体回退：代码回到 5.12.1，
+        // 版本号只能前进（设备已装 2026120601，降回 2026120507 会被系统拒绝安装），
+        // 因此记为 5.12.2 —— 语义上仍是 5.12 线，只是撤销了那次改动。
+        versionCode = 2026121001
+        versionName = "5.20.0"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。

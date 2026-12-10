@@ -58,6 +58,7 @@
   <string name="action_more">More options</string>
   <string name="action_open_terminal">Open terminal</string>
   <string name="action_open_browser">Open browser</string>
+  <string name="action_open_source">Open original page</string>
   <string name="route_tools">Tools</string>
   <string name="route_skills" translatable="false">Skills</string>
   <string name="route_permissions">Permissions</string>
@@ -274,7 +275,7 @@
   <string name="overlay_generating_answer">Generating answer</string>
   <string name="overlay_substatus_finished">Completed</string>
   <string name="overlay_substatus_failed">Failed</string>
-  <string name="overlay_result_done">Done</string>
+  <string name="overlay_result_done">Close</string>
   <string name="overlay_result_open_eta">Open Eta</string>
   <string name="overlay_pause">Pause</string>
   <string name="overlay_resume">Resume</string>
@@ -1366,7 +1367,10 @@
   <string name="chat_previous_candidate">Previous candidate reply</string>
   <string name="chat_next_candidate">Next candidate reply</string>
   <string name="chat_image_attachment">Image attachment</string>
+  <string name="image_card_meta_count">%1$d images</string>
   <string name="chat_view_image">View image</string>
+  <string name="chat_image_expired">Image unavailable</string>
+  <string name="chat_image_expired_hint">Cache cleared; reopen the original file to view it again</string>
   <string name="reasoning_chip_off">Think</string>
   <string name="reasoning_chip_default">Deep Think</string>
   <string name="chat_edit_preserve_following">Saving updates this message in place and keeps the rest of the conversation</string>
@@ -1379,6 +1383,13 @@
   <string name="memory_mode_preview">Preview</string>
   <string name="memory_mode_edit">Edit</string>
   <string name="memory_discard">Discard</string>
+  <string name="memory_conflict_reload">Memory was updated by another source while you were editing. The latest version has been loaded — review your draft, then save again.</string>
+  <string name="memory_history_title">Version history</string>
+  <string name="memory_history_empty">No earlier versions yet. One is kept automatically before each write.</string>
+  <string name="memory_history_restore">Restore</string>
+  <string name="memory_history_restored">Restored that version</string>
+  <string name="memory_history_restore_failed">Failed to restore that version</string>
+  <string name="memory_history_note">Up to 10 previous versions are kept. Restoring backs up the current content first, so you can undo the restore too.</string>
   <string name="chat_character_input_hint">Say something to %1$s…</string>
   <string name="chat_character_typing">%1$s is replying…</string>
   <string name="speech_tts_gemini">Gemini</string>
@@ -1648,4 +1659,23 @@
     <item quantity="one">%1$d chat</item>
     <item quantity="other">%1$d chats</item>
   </plurals>
+  <string name="attachment_camera">Take photo</string>
+  <string name="attachment_camera_unavailable">No camera app available on this device</string>
+  <string name="memory_search_label">Search memory</string>
+  <string name="memory_search_hits">%1$d matches · %2$d lines</string>
+  <string name="memory_search_empty">No matches for “%1$s” · try other keywords</string>
+  <string name="memory_search_truncated">Showing first %1$d lines of %2$d matched lines</string>
+  <string name="memory_core_usage">Core memory usage</string>
+  <string name="memory_core_usage_value">%1$s / %2$s · %3$d%%</string>
+  <string name="memory_core_truncated_hint">Over budget: the excess is not injected. Trim the core section or move old entries to the archive.</string>
+  <string name="context_history_title">Context compaction history</string>
+  <string name="context_history_empty">No compaction yet — this conversation still fits the window.</string>
+  <string name="context_history_count">%1$d compactions</string>
+  <string name="context_history_ordinal">Compaction %1$d</string>
+  <string name="context_history_coverage">covers %1$d turns</string>
+  <string name="context_history_expand">Show full card</string>
+  <string name="context_history_collapse">Collapse</string>
+  <string name="context_history_open">View compaction history</string>
+  <string name="context_history_merged">%1$d earlier cards were folded into the latest summary; only the newest card body is kept here.</string>
+  <string name="tool_haven_search">Video search</string>
 </resources>

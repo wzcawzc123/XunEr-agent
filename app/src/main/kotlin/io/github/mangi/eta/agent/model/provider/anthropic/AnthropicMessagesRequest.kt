@@ -13,6 +13,7 @@ import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderReasoning
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
+import io.github.mangi.eta.core.AndroidAgentLogger
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -415,5 +416,13 @@ internal object AnthropicMessagesRequest {
     }
 
     private fun parseJsonObject(raw: String): JSONObject =
-        runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+        runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrElse {
+            // 诊断（不记参数值）：历史回放侧解析失败静默变 {}，留痕以便定位参数丢失层。
+            runCatching {
+                AndroidAgentLogger.warn(
+                    "args_diag stage=anthropic_rebuild parse=fail len=${raw.length} err=${it.javaClass.simpleName}",
+                )
+            }
+            JSONObject()
+        }
 }

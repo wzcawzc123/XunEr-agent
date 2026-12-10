@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +76,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -83,10 +85,12 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AiWriting
 import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Forward
 import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import io.github.mangi.eta.ui.components.chat.ChatRemoteImageLoader
 import io.github.mangi.eta.ui.components.chat.rememberChatImageBitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -107,6 +111,8 @@ internal class ChatImagePreviewer {
         sourceBoundsProvider: ((Int) -> Rect?)? = null,
         sourceCornerRadius: Dp = 16.dp,
         onEditImage: ((String) -> Unit)? = null,
+        pageLinks: List<String?> = emptyList(),
+        pageOriginals: List<String?> = emptyList(),
     ) {
         if (images.isEmpty()) return
         val safeIndex = initialIndex.coerceIn(0, images.lastIndex)
@@ -120,6 +126,8 @@ internal class ChatImagePreviewer {
             sourceBoundsProvider = sourceBoundsProvider,
             sourceCornerRadius = sourceCornerRadius,
             onEditImage = onEditImage,
+            pageLinks = pageLinks.toList(),
+            pageOriginals = pageOriginals.toList(),
         )
         targetOpen = true
     }
@@ -155,7 +163,20 @@ internal class ChatImagePreviewRequest(
     val sourceBoundsProvider: ((Int) -> Rect?)?,
     val sourceCornerRadius: Dp,
     val onEditImage: ((String) -> Unit)? = null,
-)
+    /** 每张图对应的原页链接；缺省空 = 全部不显示「打开原页」，老调用零影响。 */
+    val pageLinks: List<String?> = emptyList(),
+    /**
+     * 每张图对应的**原图直链**（Commons 搜索结果才有；Pixiv 留空，保存时按 [pageLinks]
+     * 里的 artwork 链接现查）。缺省空 = 保存仍用当前本地缩略图，老调用零影响。
+     */
+    val pageOriginals: List<String?> = emptyList(),
+) {
+    /** 当前页对应的原页链接；越界、null 或空白返回 null（按钮不显示）。 */
+    fun pageLinkAt(page: Int): String? = pageLinks.getOrNull(page)?.takeIf(String::isNotBlank)
+
+    /** 当前页对应的原图直链；无则 null（保存回落本地文件）。 */
+    fun pageOriginalAt(page: Int): String? = pageOriginals.getOrNull(page)?.takeIf(String::isNotBlank)
+}
 
 internal val LocalChatImagePreviewer = compositionLocalOf<ChatImagePreviewer?> { null }
 
@@ -269,6 +290,18 @@ private fun ChatImageViewerOverlay(
             LaunchedEffect(pagerState.currentPage) {
                 previewer.activePage = pagerState.currentPage
             }
+            // 画廊滑动过程刻度振动：拖动经过半页边界即振，快速 fling 跨多页按
+            // 实际跨越边界数补发，与消息卡片 deck 同款手感，不等翻页动画结束。
+            val viewerPagerHaptic = LocalHapticFeedback.current
+            LaunchedEffect(pagerState) {
+                var lastTickPage = pagerState.currentPage
+                snapshotFlow { pagerState.currentPage }.collect { page ->
+                    while (page != lastTickPage) {
+                        lastTickPage += if (page > lastTickPage) 1 else -1
+                        viewerPagerHaptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                    }
+                }
+            }
             val pagerScrollEnabled by remember {
                 derivedStateOf { zoomedPage != pagerState.currentPage && targetOpen && progress.value > 0.96f }
             }
@@ -360,15 +393,37 @@ private fun ChatImageViewerOverlay(
                         if (saving) return@ViewerActionPill
                         saving = true
                         viewerScope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                GeneratedImageStore.saveToSystemGallery(viewerContext, currentSource)
+                            // 保存优先取原图：远程图（搜图结果）有直链或可解析出 artwork 时
+                            // 下载原图；拿不到或超限则沿用当前打开的本地文件。
+                            val originalBytes = withContext(Dispatchers.IO) {
+                                ChatRemoteImageLoader.originalBytesForSave(
+                                    pageOriginalUrl = request.pageOriginalAt(previewer.activePage),
+                                    pageLink = request.pageLinkAt(previewer.activePage),
+                                )
                             }
+                            val result = withContext(Dispatchers.IO) {
+                                if (originalBytes != null) {
+                                    GeneratedImageStore.saveBytesToSystemGallery(
+                                        viewerContext, originalBytes, null,
+                                    )
+                                } else {
+                                    GeneratedImageStore.saveToSystemGallery(viewerContext, currentSource)
+                                }
+                            }
+                            // 远程图（搜图结果）拿不到原图时明确告知，避免用户以为存的是大图。
+                            val remoteWithoutOriginal = originalBytes == null && (
+                                request.pageOriginalAt(previewer.activePage) != null ||
+                                    request.pageLinkAt(previewer.activePage) != null
+                                )
                             saving = false
                             if (result.isSuccess) {
                                 viewerHaptic.performHapticFeedback(HapticFeedbackType.Confirm)
                                 Toast.makeText(
                                     viewerContext,
-                                    viewerResources.getString(R.string.ui_misc_image_saved_gallery),
+                                    viewerResources.getString(
+                                        if (remoteWithoutOriginal) R.string.ui_misc_image_saved_gallery_preview
+                                        else R.string.ui_misc_image_saved_gallery,
+                                    ),
                                     Toast.LENGTH_SHORT,
                                 ).show()
                             } else {
@@ -399,6 +454,19 @@ private fun ChatImageViewerOverlay(
                         }
                     },
                 )
+                // 「打开原页」：每张图各自对应链接，翻到哪页取哪页；缺省空则不显示。
+                request.pageLinkAt(previewer.activePage)?.let { pageLink ->
+                    val uriHandler = LocalUriHandler.current
+                    ViewerActionPill(
+                        icon = MiuixIcons.Symbol.Forward,
+                        label = stringResource(R.string.action_open_source),
+                        onClick = {
+                            // 先关大图再跳链接，避免链接页盖在全屏查看器的关闭动画上。
+                            previewer.dismiss()
+                            runCatching { uriHandler.openUri(pageLink) }
+                        },
+                    )
+                }
                 request.onEditImage?.let { onEdit ->
                     ViewerActionPill(
                         icon = MiuixIcons.Symbol.AiWriting,

@@ -91,6 +91,29 @@ class AgentPromptBuilderTest {
         }
     }
 
+    /**
+     * 两条真机驱动的约束，都属于「模型在不掌握事实时编造」：
+     * 1. 断言上下文用量（界面 36.9%，模型称 99%）——系统提示不注入用量，它没有数据来源
+     * 2. 在 Android 环境里用 Linux 路径试探（terminal 失败的高频来源）
+     * 提示词重构时容易顺手删掉，所以钉住。
+     */
+    @Test
+    fun deviceRulesForbidUsageGuessAndLinuxPathProbing() {
+        val messages = AgentPromptBuilder.buildSystemMessages(
+            config = modelConfig("", terminalTools = true, browserTools = false),
+            skillContext = SkillContext.EMPTY,
+            memoryContext = AgentMemoryContext.DISABLED,
+            rootAvailable = false,
+        )
+        val device = messages.systemContents().single { it.contains("当前配置的模型：") }
+        assertTrue(device.contains("你无法感知当前上下文的占用百分比"))
+        assertTrue(device.contains("应以界面显示的用量为准"))
+        assertTrue(device.contains("先确认 environment 与工作目录"))
+        assertTrue(device.contains("不要反复换命令试探"))
+        // 环境与 /workspace 的对应关系由上游的环境契约负责，fork 不再重复解释。
+        assertFalse(device.contains("Android 环境没有 /workspace"))
+    }
+
     @Test
     fun messagesKeepSystemHistoryAndCurrentImageInputInStableOrder() {
         val image = AgentModelClient.ModelImage(
@@ -147,8 +170,8 @@ class AgentPromptBuilderTest {
         assertTrue(messages.systemContents().any { it.contains("不用整句粗体冒充标题") })
         assertTrue(messages.systemContents().any { it.contains("表格前后留空行") })
         assertTrue((messages[2] as AgentMessage.System).content.contains("只需 command"))
-        assertTrue((messages[2] as AgentMessage.System).content.contains("同一轮最多读取一张"))
-        assertTrue((messages[2] as AgentMessage.System).content.contains("观察返回内容后再读下一张"))
+        assertTrue((messages[2] as AgentMessage.System).content.contains("同一轮最多读取 3 张"))
+        assertTrue((messages[2] as AgentMessage.System).content.contains("多张图片后再继续"))
         assertTrue((messages[3] as AgentMessage.System).content.contains("可调用 subagent 派发子智能体"))
         assertFalse(messages.systemContents().any { it.contains("网页浏览、读取") })
         assertEquals("旧问题", (messages[4] as AgentMessage.User).plainText())

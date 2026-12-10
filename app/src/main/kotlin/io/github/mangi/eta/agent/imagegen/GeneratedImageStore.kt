@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.imagegen
 
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -277,19 +278,31 @@ internal object GeneratedImageStore {
     fun saveToSystemGallery(context: Context, source: String): Result<Uri> = runCatching {
         val (bytes, mimeType) = decodeSourceBytes(source)
             ?: error(AppStrings.get(R.string.imagegen_store_error_read_image_failed, "无法读取图片数据"))
-        val ext = extensionForMime(mimeType)
+        writeBytesToGallery(context, bytes, mimeType)
+    }
+
+    /**
+     * 直接写入已下载的字节（保存远程原图用）。
+     *
+     * 与 [saveToSystemGallery] 共用同一段落盘逻辑，省掉「先写临时文件再读回来」的一跳。
+     */
+    fun saveBytesToSystemGallery(context: Context, bytes: ByteArray, mimeType: String?): Result<Uri> =
+        runCatching { writeBytesToGallery(context, bytes, mimeType) }
+
+    private fun writeBytesToGallery(context: Context, bytes: ByteArray, mimeType: String?): Uri {
+        val ext = extensionForMime(mimeType ?: "image/jpeg")
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val displayName = "Eta_${timestamp}_${UUID.randomUUID().toString().take(4)}.$ext"
         val resolver = context.applicationContext.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+            put(MediaStore.Images.Media.MIME_TYPE, mimeType ?: "image/jpeg")
             put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Eta")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             ?: error(AppStrings.get(R.string.imagegen_store_error_gallery_write_failed, "无法写入系统相册"))
-        try {
+        return try {
             resolver.openOutputStream(uri)?.use { out -> out.write(bytes) }
                 ?: error(AppStrings.get(R.string.imagegen_store_error_gallery_stream_failed, "无法打开相册输出流"))
             values.clear()
@@ -314,6 +327,9 @@ internal object GeneratedImageStore {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, contentUri)
+            // 分享面板的预览缩略图多数读 clipData 而非 EXTRA_STREAM；两边都给，
+            // 才能在系统分享面板里也渲染出图片预览（分享内容本身两种写法都正确）。
+            clipData = ClipData.newUri(appContext.contentResolver, "image", contentUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val chooser = Intent.createChooser(

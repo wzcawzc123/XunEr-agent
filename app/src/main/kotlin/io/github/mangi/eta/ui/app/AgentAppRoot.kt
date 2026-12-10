@@ -944,6 +944,8 @@ fun AgentAppRoot(
                         is AgentMemoryAction.DraftChanged -> memory.updateMemoryDraft(action.content)
                         AgentMemoryAction.Save -> memory.saveMemory()
                         AgentMemoryAction.Clear -> memory.clearMemory()
+                        // fork 独有：记忆历史版本恢复（上游没有这个 Action 分支）。
+                        is AgentMemoryAction.RestoreHistory -> memory.restoreHistory(action.id)
                         AgentMemoryAction.DismissNotice -> memory.dismissMemoryNotice()
                     }
                 },

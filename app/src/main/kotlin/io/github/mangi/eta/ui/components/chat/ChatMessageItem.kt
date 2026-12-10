@@ -69,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
@@ -81,6 +82,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
+import io.github.mangi.eta.agent.media.ImageDisplayPayload
+import io.github.mangi.eta.agent.web.HavenSearch
+import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
@@ -285,6 +289,9 @@ internal fun ChatMessageItem(
     onSelectReplyCandidate: (String, Int) -> Unit = { _, _ -> },
     onEditGeneratedImage: ((String) -> Unit)? = null,
 ) {
+    // 图片卡片渲染前要核对落盘路径归属（只有本应用 image_display 目录内的路径才允许渲染），
+    // 所以这里取一次 Context 传给闸门。
+    val context = LocalContext.current
     when (message) {
         is UserMessageUi -> UserMessageBubble(
             message = message,
@@ -354,15 +361,35 @@ internal fun ChatMessageItem(
             compact = compact,
         )
         is RunTraceMessageUi -> RunTraceRow(message = message, onClick = onRunTraceClick, modifier = modifier)
-        is ToolActivityMessageUi -> if (message.toolName == ImageGenToolCatalog.TOOL_NAME) {
-            GeneratedImageMessageCard(
+        is ToolActivityMessageUi -> when {
+            message.toolName == ImageGenToolCatalog.TOOL_NAME -> GeneratedImageMessageCard(
                 message = message,
                 assistantOverlay = assistantOverlay,
                 onEditImage = onEditGeneratedImage,
                 modifier = modifier,
             )
-        } else {
-            ToolActivityInline(
+            // 图片搜索结果（移植自 FvcJier/Eta_FJ）：Pixiv / 通用图源的搜索卡片。
+            ImageSearch.isTool(message.toolName) -> ImageSearchCard(
+                id = message.id,
+                searches = listOf(message),
+                modifier = modifier,
+            )
+            // HentaiHaven 检索结果：按 toolName 分发，不走 ImageDisplayPayload，
+            // 因此不会与图片负载互相误判（两者共用 ToolFinished.command 通道）。
+            HavenSearch.isTool(message.toolName) -> HavenSearchCard(
+                id = message.id,
+                searches = listOf(message),
+                modifier = modifier,
+            )
+            // 工具读取的图片（read_image 等）：只有模型判定「这张要给人看」（card=true）
+            // 且每张图都确实落在本应用落盘目录内才走图片卡片；
+            // 其余情况（card=false、来源与工具名不符、路径在管理目录外）一律退回普通工具行。
+            message.imageDisplayCardPayload(context) != null -> ImageMessageCard(
+                message = message,
+                imagePreviewer = LocalChatImagePreviewer.current,
+                modifier = modifier,
+            )
+            else -> ToolActivityInline(
                 message = message,
                 onOpenBrowser = onOpenBrowser,
                 showBrowserShortcut = showBrowserShortcut,

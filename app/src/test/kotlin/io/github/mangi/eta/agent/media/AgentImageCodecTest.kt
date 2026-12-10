@@ -390,6 +390,105 @@ class AgentImageCodecTest {
             bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
         }
 
+    /**
+     * 竖拍照片：EXIF Orientation=6 表示需要顺时针转 90°。转码路径若不应用它，
+     * 重编码后的图会横躺——相机入口正是这种图的主要来源。
+     */
+    @Test
+    fun exifRotatedAttachmentIsSentUpright() {
+        val context = RuntimeEnvironment.getApplication()
+        val file = File(context.cacheDir, "exif-photo-${System.nanoTime()}.jpg")
+        val bitmap = patternedBitmap(width = 400, height = 200)
+        FileOutputStream(file).use { output ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
+        }
+        bitmap.recycle()
+        try {
+            val exif = android.media.ExifInterface(file.absolutePath)
+            exif.setAttribute(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_ROTATE_90.toString(),
+            )
+            exif.saveAttributes()
+
+            val bytes = file.readBytes()
+            // 环境不支持写 EXIF 时直接跳过，避免把平台差异当成代码缺陷。
+            org.junit.Assume.assumeTrue(
+                "当前测试环境不支持写入 EXIF 方向",
+                android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+                    .getAttributeInt(
+                        android.media.ExifInterface.TAG_ORIENTATION,
+                        android.media.ExifInterface.ORIENTATION_NORMAL,
+                    ) == android.media.ExifInterface.ORIENTATION_ROTATE_90,
+            )
+
+            val image = AgentModelImageEncoder.attachment(bytes, "user_attach", "image/jpeg")
+                ?: error("无法编码测试图片")
+            // 400×200 转 90° 后应为 200×400。
+            assertEquals(200, image.width)
+            assertEquals(400, image.height)
+        } finally {
+            file.delete()
+        }
+    }
+
+    /** 相机尺寸（4000×3000）超 4MP：必须按像素降级到视觉发送档（长边 ≤1600、像素 ≤150 万），不能整张原样发出。 */
+    @Test
+    fun cameraSizedAttachmentIsDownscaledByPixels() {
+        val bitmap = patternedBitmap(width = 4_000, height = 3_000)
+        val original = ByteArrayOutputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 60, output)
+            output.toByteArray()
+        }
+        bitmap.recycle()
+        assertTrue("测试素材应低于字节门槛：${original.size}", original.size <= MAX_AGENT_IMAGE_BYTES)
+        assertTrue(AgentModelImageEncoder.exceedsUserAttachmentLimits(original))
+
+        val image = AgentImageCodec.fromAttachmentBytes(bytes = original, source = "user_attach")
+        val width = image.width ?: error("缺少图片宽度")
+        val height = image.height ?: error("缺少图片高度")
+        assertTrue("长边应降到视觉档内：${width}x${height}", maxOf(width, height) <= USER_ATTACHMENT_MAX_LONG_EDGE)
+        val encoded = image.reference.decodeDataUrl()
+        val decoded = BitmapFactory.decodeByteArray(encoded, 0, encoded.size) ?: error("降级结果无法解码")
+        try {
+            assertTrue(decoded.width.toLong() * decoded.height <= USER_ATTACHMENT_MAX_PIXELS)
+        } finally {
+            decoded.recycle()
+        }
+    }
+
+    /** 竖长截图（873×1920）像素不高，按长边判会白丢清晰度，必须原样保留。 */
+    @Test
+    fun tallScreenshotAttachmentKeepsResolution() {
+        val bitmap = patternedBitmap(width = 873, height = 1_920)
+        val original = ByteArrayOutputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
+            output.toByteArray()
+        }
+        bitmap.recycle()
+        org.junit.Assert.assertFalse(AgentModelImageEncoder.exceedsUserAttachmentLimits(original))
+
+        val image = AgentImageCodec.fromAttachmentBytes(bytes = original, source = "user_attach")
+        assertEquals(873, image.width)
+        assertEquals(1_920, image.height)
+    }
+
+    /** 4MP 以下的普通照片不降级：避免「凡附件都缩到 1600」的过度处理。 */
+    @Test
+    fun mediumPhotoUnderFourMegapixelsIsNotDownscaled() {
+        val bitmap = patternedBitmap(width = 2_400, height = 1_600)
+        val original = ByteArrayOutputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)
+            output.toByteArray()
+        }
+        bitmap.recycle()
+        org.junit.Assert.assertFalse(AgentModelImageEncoder.exceedsUserAttachmentLimits(original))
+
+        val image = AgentImageCodec.fromAttachmentBytes(bytes = original, source = "user_attach")
+        assertEquals(2_400, image.width)
+        assertEquals(1_600, image.height)
+    }
+
     private fun patternedBitmap(width: Int, height: Int): Bitmap =
         Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
             val canvas = Canvas(bitmap)

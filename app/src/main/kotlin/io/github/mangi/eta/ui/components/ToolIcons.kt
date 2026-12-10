@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.components
 
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import io.github.mangi.eta.agent.web.HavenSearch
 import top.yukonga.miuix.kmp.icon.symbol.Alarm
 import top.yukonga.miuix.kmp.icon.symbol.Annotation
 import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
@@ -16,6 +17,7 @@ import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.Forward
 import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import top.yukonga.miuix.kmp.icon.symbol.GoogleLens
 import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.HapticIntensity
 import top.yukonga.miuix.kmp.icon.symbol.Image
@@ -25,6 +27,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Layers
 import top.yukonga.miuix.kmp.icon.symbol.Location
 import top.yukonga.miuix.kmp.icon.symbol.Maintenance
 import top.yukonga.miuix.kmp.icon.symbol.MemoryFunction
+import top.yukonga.miuix.kmp.icon.symbol.Movie
 import top.yukonga.miuix.kmp.icon.symbol.Mic
 import top.yukonga.miuix.kmp.icon.symbol.MoreConnections
 import top.yukonga.miuix.kmp.icon.symbol.Music1
@@ -87,7 +90,10 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
     "present_to_user" -> MiuixIcons.Symbol.Forward
     "press_key" -> MiuixIcons.Symbol.Keyboard
     "open_system_panel" -> MiuixIcons.Symbol.SmallWindow
-    "read_image" -> MiuixIcons.Symbol.Image
+    "read_image", "read_images" -> MiuixIcons.Symbol.Image
+    // fork 独有的搜图/搜片工具：按上游的 Symbol 图标体系映射，不再用 Material 图标。
+    "image_search", "pixiv_search" -> MiuixIcons.Symbol.GoogleLens
+    HavenSearch.TOOL_NAME, HavenSearch.LEGACY_TOOL_NAME -> MiuixIcons.Symbol.Movie
     "skills_list", "skills_read", "skills_read_resource",
     "skills_list_curated", "skills_inspect_github", "skills_install_from_github",
         -> MiuixIcons.Symbol.Widget

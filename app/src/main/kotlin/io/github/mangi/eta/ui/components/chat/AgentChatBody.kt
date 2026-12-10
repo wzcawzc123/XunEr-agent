@@ -89,6 +89,7 @@ import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.layout.rememberFloatingBottomBarInsets
 import io.github.mangi.eta.ui.markdown.StreamingMarkdownStateCache
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
+import io.github.mangi.eta.ui.model.AgentContextHistory
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
@@ -101,9 +102,11 @@ import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
 import io.github.mangi.eta.ui.model.UserMessageUi
+import io.github.mangi.eta.ui.model.withoutContextSummaries
 import io.github.mangi.eta.ui.model.branchMessageOutline
 import io.github.mangi.eta.ui.model.latestContextUsage
 import io.github.mangi.eta.ui.components.SpeechAutoReadAloud
+import io.github.mangi.eta.ui.components.AgentContextHistoryDialog
 import io.github.mangi.eta.ui.components.SpeechPlaybackHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -172,6 +175,8 @@ internal fun AgentChatBody(
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
     onCompactContext: () -> Unit,
     canCompactContext: Boolean,
+    /** 会话已有的压缩记录（>0 时浮层里出现「查看压缩历史」入口）。 */
+    compactionRecords: List<AgentContextHistory.Record> = emptyList(),
     onModelSelected: (String) -> Unit,
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit = onSubmit,
@@ -207,7 +212,7 @@ internal fun AgentChatBody(
 ) {
     val visibleMessages = remember(messages, messageEdit?.targetMessageId, messageEdit?.preserveFollowingMessages) {
         AgentConversationRevisionReducer.visibleMessagesForEdit(
-            messages = messages,
+            messages = messages.withoutContextSummaries(),
             targetMessageId = messageEdit?.takeUnless { it.preserveFollowingMessages }?.targetMessageId,
         ).filterNot { message ->
             message is AgentMessageUi && message.content.isBlank()
@@ -226,6 +231,7 @@ internal fun AgentChatBody(
     val contextUsage = remember(messages, modelPickerState.selectedModel) {
         latestContextUsage(messages, modelPickerState.selectedModel)
     }
+    var showCompactionHistory by remember { mutableStateOf(false) }
     val currentBrowserMessageId = remember(
         visibleMessages,
         browserSnapshot.available,
@@ -306,6 +312,8 @@ internal fun AgentChatBody(
             onReasoningEffortChange = onReasoningEffortChange,
             onCompactContext = onCompactContext,
             canCompactContext = canCompactContext,
+            compactionCount = AgentContextHistory.total(compactionRecords),
+            onShowCompactionHistory = { showCompactionHistory = true },
             onModelSelected = onModelSelected,
             onStop = onStop,
             onAttachImage = onAttachImage,
@@ -334,6 +342,12 @@ internal fun AgentChatBody(
             inputPlaceholderOverride = inputPlaceholderOverride,
             modifier = modifier,
         )
+        if (showCompactionHistory) {
+            AgentContextHistoryDialog(
+                records = compactionRecords,
+                onDismiss = { showCompactionHistory = false },
+            )
+        }
     }
 }
 
@@ -369,6 +383,8 @@ private fun AgentChatScaffold(
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
     onCompactContext: () -> Unit,
     canCompactContext: Boolean,
+    compactionCount: Int,
+    onShowCompactionHistory: () -> Unit,
     onModelSelected: (String) -> Unit,
     onStop: () -> Unit,
     onAttachImage: (String) -> Unit,
@@ -433,6 +449,8 @@ private fun AgentChatScaffold(
                 onReasoningEffortChange = onReasoningEffortChange,
                 onCompactContext = onCompactContext,
                 canCompactContext = canCompactContext,
+                compactionCount = compactionCount,
+                onShowCompactionHistory = onShowCompactionHistory,
                 onStop = onStop,
                 onAttachImage = onAttachImage,
                 onRemoveImage = onRemoveImage,
@@ -1057,6 +1075,17 @@ internal fun List<AgentChatMessageUi>.toTimelineEntries(
         if (message.isWorkProcessMessage()) {
             workMessages += message
         } else {
+            // 带展示负载的图片工具（show_to_user=true）：**拆两半**渲染——
+            // 工具调用本身作为一个轻量条目并入工作块（折叠，展开才见「调用 read_image」），
+            // 图片卡片单独外露。这样既保持上游「工作过程折叠」的形态，又能让用户直接看到图。
+            //
+            // 副本**保留 command**：展开工作块时能看到这次读取的完整负载（JSON）与结果摘要，
+            // 也就是「工具块里的图片记录还能打开看」。不会重复渲染卡片——卡片是
+            // ImageMessageCard 独立渲染的，ToolActivityDetail 只把 command 当命令块展示。
+            // id 加后缀保证列表 key 不冲突。
+            if (message is ToolActivityMessageUi && message.isImageDisplayTool()) {
+                workMessages += message.copy(id = "${message.id}#tool")
+            }
             flushWorkProcess()
             add(AgentTimelineEntry.Message(message))
         }
@@ -1072,7 +1101,8 @@ private fun AgentTimelineEntry.contentType(): Any = when (this) {
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||
         this is ToolSummaryMessageUi ||
-        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME)
+        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME &&
+            !isImageDisplayTool())
 
 /**
  * 一轮对话（两条用户消息之间）里最后一条 Agent 正文视为最终结果，其余为中间步骤。
@@ -1126,6 +1156,8 @@ internal fun AgentChatBottomBar(
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
     onCompactContext: () -> Unit,
     canCompactContext: Boolean,
+    compactionCount: Int = 0,
+    onShowCompactionHistory: () -> Unit = {},
     onStop: () -> Unit,
     onAttachImage: (String) -> Unit,
     onRemoveImage: (String) -> Unit,
@@ -1210,6 +1242,44 @@ internal fun AgentChatBottomBar(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            AgentChatInputBar(
+                input = input,
+                isCompacting = isCompacting,
+                contextUsage = contextUsage,
+                showContextUsage = showContextUsage,
+                isStreaming = isStreaming,
+                reasoningEffort = reasoningEffort,
+                availableReasoningEfforts = availableReasoningEfforts,
+                pendingImages = pendingImages,
+                pendingFileReferences = pendingFileReferences,
+                queuedMessages = queuedMessages,
+                inputSyncVersion = inputSyncVersion,
+                focusInputOnSync = focusInputOnSync,
+                isEditingMessage = messageEdit != null,
+                editHasLaterTurns = messageEdit?.hasLaterTurns == true,
+                preserveFollowingMessages = messageEdit?.preserveFollowingMessages == true,
+                onSubmit = onSubmit,
+                onInterruptAndSubmit = onInterruptAndSubmit,
+                onSteerQueuedMessage = onSteerQueuedMessage,
+                onRecallQueuedMessage = onRecallQueuedMessage,
+                onRemoveQueuedMessage = onRemoveQueuedMessage,
+                onReasoningEffortChange = onReasoningEffortChange,
+                onCompactContext = onCompactContext,
+                canCompactContext = canCompactContext,
+                compactionCount = compactionCount,
+                onShowCompactionHistory = onShowCompactionHistory,
+                onStop = onStop,
+                onAttachImage = onAttachImage,
+                onRemoveImage = onRemoveImage,
+                onAttachFiles = onAttachFiles,
+                onAttachFolder = onAttachFolder,
+                onAttachFilePath = onAttachFilePath,
+                onRemoveFileReference = onRemoveFileReference,
+                onCancelMessageEdit = onCancelMessageEdit,
+                glassBackdrop = glassBackdrop,
+                placeholderOverride = placeholderOverride,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

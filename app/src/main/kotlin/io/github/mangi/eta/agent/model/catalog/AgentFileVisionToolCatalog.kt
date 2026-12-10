@@ -9,20 +9,72 @@ internal object AgentFileVisionToolCatalog {
         tools.put(
             AgentToolSchema.function(
                 name = "read_image",
-                description = "读取用户指定路径或系统相册 URI 中的一张图片，并作为视觉输入提供给模型。同一轮最多调用一次；需要查看多张图片时，等待当前图片返回并观察后，再在下一轮读取下一张。",
+                description = "读取用户指定路径或系统相册 URI 中的一张图片，并作为视觉输入提供给模型。" +
+                    "同一轮最多调用 3 张；并行调用时各自独立返回，模型可一次观察多张图片后再继续。" +
+                    "show_to_user 决定这张图要不要给用户看：" +
+                    "true 外露成可点开、可保存的图片卡片；false 只你自己看，不进对话。",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put(
                         "properties",
-                        JSONObject().put(
-                            "path",
-                            JSONObject()
-                                .put("type", "string")
-                                .put("maxLength", 1_024)
-                                .put("description", "任意绝对图片路径、file URI 或系统相册 content URI；本机路径由 Root 读取"),
-                        ),
+                        JSONObject()
+                            .put(
+                                "path",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put("maxLength", 1_024)
+                                    .put("description", "任意绝对图片路径、file URI 或系统相册 content URI；本机路径由 Root 读取"),
+                            )
+                            .put(
+                                "show_to_user",
+                                JSONObject()
+                                    .put("type", "boolean")
+                                    .put(
+                                        "description",
+                                        "true = 外露成图片卡片给用户看；false 或不传 = 只你自己看",
+                                    ),
+                            ),
                     )
                     .put("required", JSONArray(listOf("path"))),
+            ),
+        )
+        tools.put(
+            AgentToolSchema.function(
+                name = "read_images",
+                description = "一次读取多张图片作为视觉输入，按 paths 顺序全部交给模型。" +
+                    "同一轮最多调用 2 次本工具（即最多 12 张）。" +
+                    "show_to_user 作用于整批：true 时多张图合成一个可翻页的牌堆卡片；false 只你自己看。" +
+                    "部分图片读取失败时其余照常返回，失败原因在结果里逐张注明。",
+                parameters = JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties",
+                        JSONObject()
+                            .put(
+                                "paths",
+                                JSONObject()
+                                    .put("type", "array")
+                                    .put("maxItems", 6)
+                                    .put(
+                                        "items",
+                                        JSONObject()
+                                            .put("type", "string")
+                                            .put("maxLength", 1_024)
+                                            .put("description", "任意绝对图片路径、file URI 或系统相册 content URI；本机路径由 Root 读取"),
+                                    )
+                                    .put("description", "要读取的图片路径列表（1~6 项，顺序即返回顺序）"),
+                            )
+                            .put(
+                                "show_to_user",
+                                JSONObject()
+                                    .put("type", "boolean")
+                                    .put(
+                                        "description",
+                                        "true = 外露成图片卡片给用户看（多张合成一个可翻页牌堆）；false 或不传 = 只你自己看",
+                                    ),
+                            ),
+                    )
+                    .put("required", JSONArray(listOf("paths"))),
             ),
         )
     }

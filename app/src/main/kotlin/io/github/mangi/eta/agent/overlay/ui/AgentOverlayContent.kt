@@ -487,7 +487,9 @@ private fun ResultCardActions(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 复制是图标按钮，主次两个文字按钮分别是"完成"（留在当前应用）与"回到 Eta"或"打开画面"。
+        // 复制是图标按钮，主次两个文字按钮分别是"关闭"（关掉卡片、留在当前应用）与"回到 Eta"或"打开画面"。
+        // 用"关闭"而非"完成"：任务结束时虚拟屏画面往往已移交主屏，卡片底下就是那个应用，
+        // 点"完成"的中文预期是结束任务，容易被误解为会跳转。
         IconButton(
             onClick = {
                 clipboard.setText(AnnotatedString(content))
