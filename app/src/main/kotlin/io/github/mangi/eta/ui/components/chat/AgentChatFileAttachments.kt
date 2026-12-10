@@ -1,6 +1,11 @@
 package io.github.mangi.eta.ui.components.chat
 
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +44,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -84,6 +91,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.TakePhoto
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
@@ -180,6 +188,9 @@ internal fun rememberInputBarPopupLayout(
     }
 }
 
+/** 相册多选上限：一次 9 张封顶，防止误选海量图片拖垮编码与发送。 */
+internal val maxMediaItems: Int = 9
+
 @Composable
 internal fun AgentAttachmentPickerButton(
     glassBackdrop: Backdrop?,
@@ -198,8 +209,39 @@ internal fun AgentAttachmentPickerButton(
     var buttonBottomPx by remember { mutableFloatStateOf(0f) }
     var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
     val popupAnchor = rememberGlassPopupAnchor()
+
+    // 拍照：先生成缓存文件的 content Uri 交给系统相机，成功后作为图片附件回填。
+    // 同时记住本地文件，取消/失败时删掉，避免 cam_*.jpg 在缓存里堆积。
+    // CameraTarget 里的 File/Uri 都不是可保存类型：存文件路径字符串、恢复时再转回目标，
+    // 进程重建后相机回调仍能找回文件。
+    val cameraTargetSaver = remember {
+        Saver<CameraTarget?, String>(
+            save = { it?.file?.absolutePath },
+            restore = { path ->
+                runCatching {
+                    val file = File(path)
+                    CameraTarget(
+                        FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file),
+                        file,
+                    )
+                }.getOrNull()
+            },
+        )
+    }
+    var cameraTarget by rememberSaveable(stateSaver = cameraTargetSaver) { mutableStateOf<CameraTarget?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val target = cameraTarget
+        if (success) {
+            target?.let { onAttachImage(it.uri.toString()) }
+        } else {
+            target?.file?.delete()
+        }
+        cameraTarget = null
+    }
     val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(),
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxMediaItems),
     ) { uris ->
         uris.forEach { uri ->
             runCatching {
@@ -223,6 +265,7 @@ internal fun AgentAttachmentPickerButton(
     }
 
     val options = listOf(
+        stringResource(R.string.attachment_camera),
         stringResource(R.string.attachment_image),
         stringResource(R.string.attachment_file),
         stringResource(R.string.attachment_folder),
@@ -230,12 +273,27 @@ internal fun AgentAttachmentPickerButton(
     )
     val onSelectOption: (Int) -> Unit = { index ->
         when (index) {
-            0 -> photoPicker.launch(
+            0 -> {
+                // 拍照：先生成缓存文件的 content Uri 交给系统相机，成功后作为图片附件回填。
+                val target = createCameraTarget(context)
+                if (target == null) {
+                    Toast.makeText(context, R.string.attachment_camera_unavailable, Toast.LENGTH_SHORT).show()
+                } else {
+                    cameraTarget = target
+                    // 没有相机应用时 launch 会抛 ActivityNotFoundException，不能让整个界面崩掉。
+                    runCatching { cameraLauncher.launch(target.uri) }.onFailure {
+                        cameraTarget = null
+                        target.file.delete()
+                        Toast.makeText(context, R.string.attachment_camera_unavailable, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            1 -> photoPicker.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
             )
-            1 -> filePicker.launch(arrayOf("*/*"))
-            2 -> folderPicker.launch(null)
-            3 -> {
+            2 -> filePicker.launch(arrayOf("*/*"))
+            3 -> folderPicker.launch(null)
+            4 -> {
                 pathInputState.clearText()
                 showPathDialog = true
             }
@@ -274,7 +332,10 @@ internal fun AgentAttachmentPickerButton(
             )
         }
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
+        // 拍照入口沿用上游的 Symbol 图标体系（miuix-glass-icons 已不在依赖里）：
+        // TakePhoto 与其余 4 个同属 Symbol 线性风格，避免玻璃图标与符号图标混排。
         val optionIcons = listOf(
+            rememberSymbolVector(MiuixIcons.Symbol.TakePhoto),
             rememberSymbolVector(MiuixIcons.Symbol.Image),
             rememberSymbolVector(MiuixIcons.Symbol.File),
             rememberSymbolVector(MiuixIcons.Symbol.Folder),
@@ -556,3 +617,22 @@ internal class InputPopupPositionProvider(
 
     override fun getMargins(): PaddingValues = PaddingValues(vertical = ChatInputPopupMargin)
 }
+
+private data class CameraTarget(val uri: Uri, val file: File)
+
+/**
+ * 拍照输出的缓存目标。失败返回 null，调用方给一次提示即可（用户可改用「图片」入口）。
+ *
+ * 顺手清理一天前的残留：进程被杀时回调不会回来，历史文件没有别的地方会删。
+ */
+private fun createCameraTarget(context: Context): CameraTarget? = runCatching {
+    val dir = File(context.cacheDir, "camera").apply { if (!exists()) mkdirs() }
+    val expireBefore = System.currentTimeMillis() - CAMERA_CACHE_TTL_MS
+    dir.listFiles()?.forEach { stale ->
+        if (stale.isFile && stale.lastModified() < expireBefore) stale.delete()
+    }
+    val file = File(dir, "cam_" + System.currentTimeMillis() + ".jpg")
+    CameraTarget(FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file), file)
+}.getOrNull()
+
+private const val CAMERA_CACHE_TTL_MS = 24 * 60 * 60 * 1000L

@@ -29,7 +29,7 @@ import androidx.room.migration.Migration
         ScheduledTaskRunEntity::class,
         ProjectEntity::class,
     ],
-    version = 35,
+    version = EtaDatabase.SCHEMA_VERSION,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -43,6 +43,15 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
 
     companion object {
+        /**
+         * 当前 schema 版本。
+         *
+         * 必须高于所有已发布血统：旧 fork ≤29、4.2.0=31、4.3.x=32、5.0.x=33、5.1.x=34、上游 3.4.4=27、
+         * 上游 1f9164bf=35（projects 表 + provider_models 四个覆盖列）。
+         * 同一号码在不同血统含义不同，且上游会抢占号码（3.4.2 占了 24/25、3.4.3 占了 26、3.4.4 占了 27）。
+         */
+        internal const val SCHEMA_VERSION = 38
+
         @Volatile
         private var instance: EtaDatabase? = null
 
@@ -53,37 +62,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                     EtaDatabase::class.java,
                     "eta.db",
                 )
-                    .addMigrations(
-                        MIGRATION_6_7,
-                        MIGRATION_7_8,
-                        MIGRATION_8_9,
-                        MIGRATION_9_10,
-                        MIGRATION_10_11,
-                        MIGRATION_11_12,
-                        MIGRATION_12_13,
-                        MIGRATION_13_14,
-                        MIGRATION_14_15,
-                        MIGRATION_15_16,
-                        MIGRATION_16_17,
-                        MIGRATION_17_18,
-                        MIGRATION_18_19,
-                        MIGRATION_19_20,
-                        MIGRATION_20_21,
-                        MIGRATION_21_22,
-                        MIGRATION_22_23,
-                        MIGRATION_23_24,
-                        MIGRATION_24_25,
-                        MIGRATION_25_26,
-                        MIGRATION_26_27,
-                        MIGRATION_27_28,
-                        MIGRATION_28_29,
-                        MIGRATION_29_30,
-                        MIGRATION_30_31,
-                        MIGRATION_31_32,
-                        MIGRATION_32_33,
-                        MIGRATION_33_34,
-                        MIGRATION_34_35,
-                    )
+                    .addMigrations(*MIGRATIONS)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
                         override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -156,6 +135,187 @@ internal abstract class EtaDatabase : RoomDatabase() {
 
         internal val MIGRATION_26_27 = Migration(26, 27) { database ->
             database.execSQL("ALTER TABLE mcp_servers ADD COLUMN tools_truncation_reason TEXT")
+        }
+
+        /**
+         * 列是否存在（PRAGMA table_info）；用于幂等地补列。
+         */
+        private fun androidx.sqlite.db.SupportSQLiteDatabase.hasColumn(table: String, column: String): Boolean =
+            query("PRAGMA table_info($table)").use { cursor ->
+                var found = false
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(1) == column) {
+                        found = true
+                        break
+                    }
+                }
+                found
+            }
+
+        private fun androidx.sqlite.db.SupportSQLiteDatabase.addColumnIfMissing(
+            table: String,
+            column: String,
+            definition: String,
+        ) {
+            if (!hasColumn(table, column)) execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
+        }
+
+        /**
+         * 幂等 schema 收敛器：把任意历史血统的库对齐到当前结构。
+         *
+         * 四处差异全部用存在性检查处理，重复执行安全：
+         * - fork 自建的三张表（旧线有、我们和上游都没有）
+         * - auth_mode（上游 23 才加，fork 早期版本缺）
+         * - is_pinned 与 7 个性能统计列（上游 24 / 25）
+         * - cache_write_tokens 与 compaction_archive_id（上游 26）
+         *
+         * 不做这一步的后果不是报错而是静默清库：Room 找不到迁移路径时会走
+         * fallbackToDestructiveMigration，用户升级后数据凭空消失。
+         */
+        private fun androidx.sqlite.db.SupportSQLiteDatabase.convergeToCurrentSchema() {
+            execSQL("DROP TABLE IF EXISTS conversation_todos")
+            execSQL("DROP TABLE IF EXISTS agent_tasks")
+            execSQL("DROP TABLE IF EXISTS conversation_plans")
+            addColumnIfMissing("model_providers", "auth_mode", "TEXT NOT NULL DEFAULT 'api_key'")
+            addColumnIfMissing("conversations", "is_pinned", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing("conversation_messages", "step_count", "INTEGER")
+            addColumnIfMissing("conversation_messages", "llm_ms", "INTEGER")
+            addColumnIfMissing("conversation_messages", "tool_ms", "INTEGER")
+            addColumnIfMissing("conversation_messages", "ttft_ms", "INTEGER")
+            addColumnIfMissing("conversation_messages", "ttft_steps", "INTEGER")
+            addColumnIfMissing("conversation_messages", "decode_ms", "INTEGER")
+            addColumnIfMissing("conversation_messages", "decode_tokens", "INTEGER")
+            // 上游 3.4.4（27）：工具发现被截断时的原因，仅用于提示分页。
+            addColumnIfMissing("mcp_servers", "tools_truncation_reason", "TEXT")
+            addColumnIfMissing("conversation_messages", "cache_write_tokens", "INTEGER")
+            addColumnIfMissing("conversation_messages", "compaction_archive_id", "TEXT")
+            // 上游 3.4.4+（27）：Vertex AI 端点配置列。
+            addColumnIfMissing("model_providers", "vertex_project", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing("model_providers", "vertex_location", "TEXT NOT NULL DEFAULT 'global'")
+            // 上游 3.4.4+（28-30）：定时任务表。收敛器只补列不建表，从旧版本直达 35 时
+            // scheduled_tasks / scheduled_task_runs 缺失会让 Room 校验失败，故显式补建。
+            execSQL(
+                "CREATE TABLE IF NOT EXISTS scheduled_tasks (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "name TEXT NOT NULL, " +
+                    "prompt TEXT NOT NULL, " +
+                    "enabled INTEGER NOT NULL, " +
+                    "trigger_kind TEXT NOT NULL, " +
+                    "schedule_json TEXT NOT NULL, " +
+                    "misfire_policy TEXT NOT NULL, " +
+                    "misfire_window_minutes INTEGER NOT NULL, " +
+                    "quiet_hours_json TEXT NOT NULL, " +
+                    "delivery_mode TEXT NOT NULL, " +
+                    "session_mode TEXT NOT NULL, " +
+                    "dedicated_conversation_key TEXT, " +
+                    "model_id TEXT, " +
+                    "reasoning_effort TEXT, " +
+                    "capabilities_json TEXT NOT NULL, " +
+                    "timeout_seconds INTEGER NOT NULL, " +
+                    "memo TEXT NOT NULL, " +
+                    "memo_updated_at INTEGER NOT NULL, " +
+                    "next_run_at INTEGER, " +
+                    "last_run_at INTEGER, " +
+                    "last_status TEXT, " +
+                    "last_summary TEXT NOT NULL, " +
+                    "consecutive_failures INTEGER NOT NULL, " +
+                    "auto_disabled_reason TEXT, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL)"
+            )
+            execSQL(
+                "CREATE INDEX IF NOT EXISTS index_scheduled_tasks_enabled_next_run_at " +
+                    "ON scheduled_tasks (enabled, next_run_at)"
+            )
+            execSQL(
+                "CREATE TABLE IF NOT EXISTS scheduled_task_runs (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "task_id TEXT NOT NULL, " +
+                    "trigger_source TEXT NOT NULL, " +
+                    "scheduled_for_at INTEGER, " +
+                    "started_at INTEGER NOT NULL, " +
+                    "finished_at INTEGER, " +
+                    "status TEXT NOT NULL, " +
+                    "summary TEXT NOT NULL, " +
+                    "notified INTEGER NOT NULL, " +
+                    "archive_conversation_key TEXT, " +
+                    "model_label TEXT NOT NULL, " +
+                    "FOREIGN KEY(task_id) REFERENCES scheduled_tasks(id) ON DELETE CASCADE)"
+            )
+            execSQL(
+                "CREATE INDEX IF NOT EXISTS index_scheduled_task_runs_task_id_started_at " +
+                    "ON scheduled_task_runs (task_id, started_at)"
+            )
+            execSQL(
+                "CREATE INDEX IF NOT EXISTS index_scheduled_task_runs_status " +
+                    "ON scheduled_task_runs (status)"
+            )
+            addColumnIfMissing("scheduled_tasks", "show_running_notification", "INTEGER NOT NULL DEFAULT 0")
+            // 上游 31 新增：模型回复的结构化参考来源列表。
+            addColumnIfMissing("conversation_messages", "sources_json", "TEXT NOT NULL DEFAULT '[]'")
+            // 上游 1f9164bf（31→35）新增：项目表、会话归属列、模型覆盖列。
+            // 收敛器只补列不建表，从旧版本直达当前版本时缺 projects 表会让 Room 校验失败，故显式补建。
+            execSQL(
+                "CREATE TABLE IF NOT EXISTS projects (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "name TEXT NOT NULL, " +
+                    "instructions TEXT NOT NULL, " +
+                    "working_dir_kind TEXT NOT NULL DEFAULT 'none', " +
+                    "working_dir_path TEXT, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL)"
+            )
+            addColumnIfMissing("conversations", "project_id", "TEXT")
+            execSQL(
+                "CREATE INDEX IF NOT EXISTS index_conversations_project_id ON conversations (project_id)"
+            )
+            addColumnIfMissing("provider_models", "api_protocol_override", "TEXT")
+            addColumnIfMissing("provider_models", "base_url_override", "TEXT")
+            addColumnIfMissing("provider_models", "max_output_tokens", "INTEGER")
+            addColumnIfMissing("provider_models", "reasoning_field", "TEXT")
+        }
+
+        internal fun upgradeSchemaToLatest(from: Int): Migration =
+            Migration(from, SCHEMA_VERSION) { database -> database.convergeToCurrentSchema() }
+
+        internal val MIGRATION_23_38 = upgradeSchemaToLatest(23)
+        internal val MIGRATION_24_38 = upgradeSchemaToLatest(24)
+        internal val MIGRATION_25_38 = upgradeSchemaToLatest(25)
+        internal val MIGRATION_26_38 = upgradeSchemaToLatest(26)
+        internal val MIGRATION_27_38 = upgradeSchemaToLatest(27)
+        internal val MIGRATION_28_38 = upgradeSchemaToLatest(28)
+        internal val MIGRATION_29_38 = upgradeSchemaToLatest(29)
+        internal val MIGRATION_30_38 = upgradeSchemaToLatest(30)
+        internal val MIGRATION_31_38 = upgradeSchemaToLatest(31)
+        internal val MIGRATION_32_38 = upgradeSchemaToLatest(32)
+        internal val MIGRATION_33_38 = upgradeSchemaToLatest(33)
+        internal val MIGRATION_34_38 = upgradeSchemaToLatest(34)
+        internal val MIGRATION_35_38 = upgradeSchemaToLatest(35)
+        internal val MIGRATION_36_38 = upgradeSchemaToLatest(36)
+        internal val MIGRATION_37_38 = upgradeSchemaToLatest(37)
+
+        /**
+         * 全部迁移（单一来源）。
+         *
+         * 收在这里而不是内联在 addMigrations(...) 里，是为了让守卫测试能对它断言：
+         * 少了任一版本号的迁移，Room 会走 fallbackToDestructiveMigration 静默清库，
+         * 而这种问题在开发期完全看不出来（新装用户的库版本永远是最新的）。
+         *
+         * 上游 6..26 的链保留（上游老设备的常规升级路径）；
+         * 23..37 各有一条直达当前版本的收敛器（三条血统都在此收敛）。
+         */
+        internal val MIGRATIONS: Array<Migration> by lazy {
+            arrayOf(
+                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
+                MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
+                MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
+                MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
+                MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
+                MIGRATION_23_38, MIGRATION_24_38, MIGRATION_25_38, MIGRATION_26_38,
+                MIGRATION_27_38, MIGRATION_28_38, MIGRATION_29_38, MIGRATION_30_38,
+                MIGRATION_31_38, MIGRATION_32_38, MIGRATION_33_38, MIGRATION_34_38,
+                MIGRATION_35_38, MIGRATION_36_38, MIGRATION_37_38,
+            )
         }
 
         internal val MIGRATION_27_28 = Migration(27, 28) { database ->
@@ -232,36 +392,6 @@ internal abstract class EtaDatabase : RoomDatabase() {
             database.execSQL(
                 "ALTER TABLE conversation_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
             )
-        }
-
-        internal val MIGRATION_31_32 = Migration(31, 32) { database ->
-            database.execSQL(
-                "CREATE TABLE IF NOT EXISTS projects (" +
-                    "id TEXT NOT NULL PRIMARY KEY, " +
-                    "name TEXT NOT NULL, " +
-                    "instructions TEXT NOT NULL, " +
-                    "working_dir_kind TEXT NOT NULL DEFAULT 'none', " +
-                    "working_dir_path TEXT, " +
-                    "created_at INTEGER NOT NULL, " +
-                    "updated_at INTEGER NOT NULL)"
-            )
-            database.execSQL("ALTER TABLE conversations ADD COLUMN project_id TEXT")
-            database.execSQL(
-                "CREATE INDEX IF NOT EXISTS index_conversations_project_id ON conversations (project_id)"
-            )
-        }
-
-        internal val MIGRATION_32_33 = Migration(32, 33) { database ->
-            database.execSQL("ALTER TABLE provider_models ADD COLUMN api_protocol_override TEXT")
-            database.execSQL("ALTER TABLE provider_models ADD COLUMN base_url_override TEXT")
-        }
-
-        internal val MIGRATION_33_34 = Migration(33, 34) { database ->
-            database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens INTEGER")
-        }
-
-        internal val MIGRATION_34_35 = Migration(34, 35) { database ->
-            database.execSQL("ALTER TABLE provider_models ADD COLUMN reasoning_field TEXT")
         }
 
         private fun createTextChunkCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {

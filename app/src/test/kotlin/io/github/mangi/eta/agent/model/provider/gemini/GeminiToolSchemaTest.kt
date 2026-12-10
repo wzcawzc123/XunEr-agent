@@ -19,7 +19,11 @@ class GeminiToolSchemaTest {
     fun nativeRequestProjectsWebCatalogWithoutChangingItsExclusiveArgumentContract() {
         val catalog = JSONArray().also { AgentWebToolCatalog.appendTo(it) }
         val original = catalog.toString()
-        val source = catalog.getJSONObject(1).getJSONObject("function").getJSONObject("parameters")
+        // 按名字定位 fetch_url，避免加工具时索引漂移。
+        val fetchIndex = (0 until catalog.length()).indexOfFirst {
+            catalog.getJSONObject(it).getJSONObject("function").getString("name") == "fetch_url"
+        }
+        val source = catalog.getJSONObject(fetchIndex).getJSONObject("function").getJSONObject("parameters")
         val request = GeminiInteractionsRequest.build(
             AgentModelClient.ModelConfig(
                 baseUrl = "https://example.test/v1beta", apiKey = "test-key", model = "gemini-3.8-flash",
@@ -28,7 +32,12 @@ class GeminiToolSchemaTest {
             ),
             listOf(AgentMessage.userText("测试")), AgentToolDefinition.fromJsonArray(catalog),
         )
-        val projected = request.getJSONArray("tools").getJSONObject(1).getJSONObject("parameters")
+        val toolsArray = request.getJSONArray("tools")
+        // Gemini 投影后工具是扁平结构（name/parameters 直挂顶层，无 function 包装）。
+        val projectedIndex = (0 until toolsArray.length()).indexOfFirst {
+            toolsArray.getJSONObject(it).optString("name") == "fetch_url"
+        }
+        val projected = toolsArray.getJSONObject(projectedIndex).getJSONObject("parameters")
         assertEquals(original, catalog.toString())
         assertFalse(projected.getBoolean("additionalProperties"))
         for ((index, name) in listOf("url", "document_id").withIndex()) {

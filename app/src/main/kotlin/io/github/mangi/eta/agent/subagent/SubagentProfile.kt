@@ -122,6 +122,7 @@ internal data class SubagentProfile(
             "glob_files",
             "grep_files",
             "read_image",
+            "read_images",
             "web_search",
             "fetch_url",
             "get_current_context",

@@ -45,6 +45,13 @@ internal class AgentContextSession(
         inputTokens = tokens?.takeIf { it >= 0 }
     }
 
+    /**
+     * 当前上下文用量的元信息文本；未知用量或窗口时返回 null，避免向模型注入臆测数据。
+     * 这是 fork 补全「禁止猜测却未给数据」的缺口——模型拿不到真实用量时只能按「对话很长」猜，
+     * 结论必然是编的（AgentPromptBuilder 里记录的真机实例：36% 被说成 99%）。
+     */
+    fun usageGauge(): String? = AgentCompletionGauge.gaugeText(inputTokens, contextWindow)
+
     fun userAppended() {
         consumedUserTurns++
         consumedSupplementCount++

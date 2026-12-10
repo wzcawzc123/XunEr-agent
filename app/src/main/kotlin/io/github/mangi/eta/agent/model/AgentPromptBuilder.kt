@@ -33,8 +33,18 @@ internal object AgentPromptBuilder {
                 extraSystemContext = extraSystemContext,
             ),
         )
-        history.forEach { item ->
-            runCatching { AgentConversationCodec.toAgentMessage(item) }
+        AgentConversationCodec.pruneSensitiveToolCalls(history).forEach { item ->
+            // 主请求装配防线：摘要任务的提问绝不进主请求——带标记的直接跳过；
+            // 标记在序列化往返中丢失后按正文识别（真机存量数据就是无标记形态）。
+            if (item.role == "user" && AgentContextSummarizer.isCompactionPromptContent(item.content)) return@forEach
+            // 存量污染归档卡（摘要正文尾部带着指令回声）进请求前就地净化，
+            // 让旧会话无需迁移也不再把「摘要任务」带给主模型。
+            val sanitized = if (item.contextSummary) {
+                item.copy(content = AgentContextSummarizer.stripCompactionPromptEcho(item.content))
+            } else {
+                item
+            }
+            runCatching { AgentConversationCodec.toAgentMessage(sanitized) }
                 .getOrNull()
                 ?.let(::add)
         }
@@ -64,11 +74,25 @@ internal object AgentPromptBuilder {
                     ""
                 } else {
                     "按后续人物设定交流，执行现实任务时也保持角色的身份和语气；现实操作通过当前可用工具执行。" +
-                        "${AgentConversationToolCatalog.READ_HISTORY} 返回不可变的原始执行历史；用户修订后的正文以当前上下文中的修订投影为准，不能用原档案撤销正文修订。" +
+                        "${AgentConversationToolCatalog.READ_HISTORY} 返回不可变的会话历史；敏感工具的参数与结果已脱敏占位，不能当作调用格式参考。用户修订后的正文以当前上下文中的修订投影为准，不能用原档案撤销正文修订。" +
                         "区分虚构剧情和用户要求的现实任务，不把剧情中的动作当成已授权的现实操作，不把工具真实结果改写成虚构事实；"
                 }) +
                     "当前配置的模型：${JSONObject.quote(config.model)}。询问所用模型时按当前配置的模型回答。" +
-                    "模型名称可能是服务商别名，不据此推断未确认的部署版本、知识截止日期或能力；历史消息中的模型身份不代表当前配置。\n" +
+                    "模型名称可能是服务商别名，不据此推断未确认的部署版本、知识截止日期或能力；历史消息中的模型身份不代表当前配置。" +
+                    // 防止模型凭空断言上下文用量。真机实例：界面显示 36.9%，模型却称「已用到 99%」——
+                    // 系统提示不注入用量，模型只能从「对话很长」推断，结论必然是编的。
+                    "你无法感知当前上下文的占用百分比，也没有该数据的来源；" +
+                    "不要断言「已用到 X%」「余量只够…」「快满了」这类用量判断。" +
+                    "用户问及时，说明应以界面显示的用量为准；必要时提示对方手动压缩历史。" +
+                    // 压缩后早期细节只剩摘要，模型容易凭印象作答。真机实例：某会话里模型断言
+                    // 「搜图工具没有翻页参数」——它没查证，结论是错的。
+                    "需要引用之前的具体事实（做过什么、用户说过什么、某个文件里的内容）时，" +
+                    "先用 ${AgentConversationToolCatalog.READ_HISTORY} 检索确认，不要凭印象推断或编造；" +
+                    "闲聊与常识问题不必查。" +
+                    // 环境与路径的对应关系由上游的环境契约说明（见下方 terminal 段），这里只补一条
+                    // 行为约束：真机数据里 terminal 失败大半来自「环境不对就换命令反复试」，白烧轮次。
+                    "执行涉及路径的终端命令前，先确认 environment 与工作目录；" +
+                    "所需环境尚未安装时，直接说明并停止重试，不要反复换命令试探。\n" +
                     "你可以回答日常问题，也可以操作当前 Android 手机。不需要设备上下文的问答直接回答。" +
                     "涉及现实中的当前时间、相对时间或所在位置时先调用 get_current_context；虚构剧情中的时间和地点以剧情设定为准。" +
                     "用户要求执行任务时，主动推进到完成。只要用户目标会因手机中的真实上下文而明显受益，" +
@@ -131,19 +155,26 @@ internal object AgentPromptBuilder {
             add(
                 AgentMessage.system(
                     "Eta 内置文件与终端工具。文件和命令共用本次运行的默认身份与工作区；已知路径可直接读取或写入，不必先查目录。" +
-                        rootInstructions(rootAvailable) +
-                        "普通命令调用 terminal，只需 command；单次命令结束后进程会回收，不要用 & 起后台进程；持续 Shell 工作可 action=open 后用 session_id 复用，目录变化用会话内的 cd。" +
-                        "希望回复后继续运行的命令使用 terminal_job：start 提交任务，完成时会通知用户；list/read 查看进度，确实依赖结果时再 wait，stop 终止。日志路径可用于分页读取完整输出。跨任务服务使用 terminal_daemon。" +
-                        "后台服务仍可能退出、被系统回收或随设备重启结束，以实际状态为准。" +
-                        "environment=android 操作 Android 宿主系统与设备（如 pm/cmd/am/dumpsys/settings/getprop/setprop/svc/appops/wm/input/logcat、查看 Android 进程、或在 Root 下检查 /data/data 应用私有目录），提供系统 Toybox（Root 下优先启用 Magisk/KernelSU/APatch 的 BusyBox ash），但无包管理器与完整开发运行时；" +
-                        "environment=linux 使用设置中选定的完整 Linux 发行版，凡涉及代码开发、git 拉取/提交/diff、编写或运行 Python/Node.js/复杂 Shell 脚本、curl/jq/rg/fd/sqlite3 数据处理、安装依赖包、编译构建、APK 逆向分析或启动开发服务，终端与文件工具均应显式传 environment=\"linux\"。" +
-                        "环境、身份和 cwd 是可选覆盖，不会在失败后自动切换。文件工具（read_file/write_file/edit_file/stat_file/list_directory/glob_files/grep_files）按所选 environment 解析路径：操作 /workspace、/workspace/mounts/<name>、/root 等 Linux 路径时必须传 environment=\"linux\"，操作 Android 宿主路径时传 environment=\"android\"（两边的 revision 按各自环境独立计算，不可混用）。" +
-                        "Linux 的 /workspace 与其映射的 Android 宿主目录、默认同路径挂载的 /storage/emulated/0（chroot 下含 /sdcard 与 /data/local/tmp），以及额外配置的共享目录 /workspace/mounts/<name> 与对应的 Android 源目录，底层均为 bind mount 的同一个物理文件夹，两边读写实时互通，禁止在两个环境之间重复复制或搬运同一份文件；" +
-                        "对同一个文件夹操作时，按当前步骤所需能力切换 environment 并使用该环境对应的路径（例如在 linux 下用 git/python/node/apktool 处理该目录中的文件，需要调用 pm/am 等 Android 系统能力时直接切回 android 用对应宿主路径操作同一文件）。" +
-                        "ready=true 仅表示基础 rootfs 已安装；curl、git、jq、rg、fd、sqlite3、wget、ps 等常用工具是否已装看 common_tools，python、node、ssh、apk_analysis 等可选组件看 profiles；ready=false 时若任务依赖 Linux 开发环境，提示用户在设置中安装，不要退回 android 硬跑不存在的开发命令。" +
-                        "分析 APK 使用 Linux 环境的 APK 分析工具；未安装时提示用户在设置中安装，当前 apktool 不支持回编译。" +
-                        "读取图片内容调用 read_image；同一轮最多读取一张，观察返回内容后再读下一张。" +
-                        executionContext?.let { "\n" + it.description(rootAvailable) }.orEmpty(),
+                    rootInstructions(rootAvailable) +
+                    "普通命令调用 terminal，只需 command；单次命令结束后进程会回收，不要用 & 起后台进程；持续 Shell 工作可 action=open 后用 session_id 复用，目录变化用会话内的 cd。" +
+                    "希望回复后继续运行的命令使用 terminal_job：start 提交任务，完成时会通知用户；list/read 查看进度，确实依赖结果时再 wait，stop 终止。日志路径可用于分页读取完整输出。跨任务服务使用 terminal_daemon。" +
+                    "后台服务仍可能退出、被系统回收或随设备重启结束，以实际状态为准。" +
+                    "environment=android 操作 Android 宿主系统与设备（如 pm/cmd/am/dumpsys/settings/getprop/setprop/svc/appops/wm/input/logcat、查看 Android 进程、或在 Root 下检查 /data/data 应用私有目录），提供系统 Toybox（Root 下优先启用 Magisk/KernelSU/APatch 的 BusyBox ash），但无包管理器与完整开发运行时；" +
+                    "environment=linux 使用设置中选定的完整 Linux 发行版，凡涉及代码开发、git 拉取/提交/diff、编写或运行 Python/Node.js/复杂 Shell 脚本、curl/jq/rg/fd/sqlite3 数据处理、安装依赖包、编译构建、APK 逆向分析或启动开发服务，终端与文件工具均应显式传 environment=\"linux\"。" +
+                    "环境、身份和 cwd 是可选覆盖，不会在失败后自动切换。文件工具（read_file/write_file/edit_file/stat_file/list_directory/glob_files/grep_files）按所选 environment 解析路径：操作 /workspace、/workspace/mounts/<name>、/root 等 Linux 路径时必须传 environment=\"linux\"，操作 Android 宿主路径时传 environment=\"android\"（两边的 revision 按各自环境独立计算，不可混用）。" +
+                    "Linux 的 /workspace 与其映射的 Android 宿主目录、默认同路径挂载的 /storage/emulated/0（chroot 下含 /sdcard 与 /data/local/tmp），以及额外配置的共享目录 /workspace/mounts/<name> 与对应的 Android 源目录，底层均为 bind mount 的同一个物理文件夹，两边读写实时互通，禁止在两个环境之间重复复制或搬运同一份文件；" +
+                    "对同一个文件夹操作时，按当前步骤所需能力切换 environment 并使用该环境对应的路径（例如在 linux 下用 git/python/node/apktool 处理该目录中的文件，需要调用 pm/am 等 Android 系统能力时直接切回 android 用对应宿主路径操作同一文件）。" +
+                    "ready=true 仅表示基础 rootfs 已安装；curl、git、jq、rg、fd、sqlite3、wget、ps 等常用工具是否已装看 common_tools，python、node、ssh、apk_analysis 等可选组件看 profiles；ready=false 时若任务依赖 Linux 开发环境，提示用户在设置中安装，不要退回 android 硬跑不存在的开发命令。" +
+                    "分析 APK 使用 Linux 环境的 APK 分析工具；未安装时提示用户在设置中安装，当前 apktool 不支持回编译。" +
+                    "读取图片内容调用 read_image；同一轮最多读取 3 张，可一次观察多张图片后再继续。" +
+                    "读图时用 show_to_user 决定要不要把图放进对话：判断依据是用户这一轮实际要什么——" +
+                    "要图、要看结果、要交付物就传 true；只是你自己核对、比对、记录中间步骤就传 false。" +
+                    "依据是用户要什么，不是图从哪来：自己生成的图不因为「是我生成的」就发。" +
+                    "每轮独立判断：上一轮用户要过图，不代表这一轮也要。" +
+                    "图片归因规则：工具（read_image/observe_screen）返回的图片只出现在工具结果之后紧邻的图片观察消息里；" +
+                    "用户消息中的图片是用户附件，不是任何工具的返回。判断工具读到了什么时，只能依据紧随该工具调用的观察消息内的图片，" +
+                    "禁止把用户附件或其他历史图片当成工具结果；若观察消息缺失或图片已被省略，必须重新调用工具取图，不得凭附件作答。" +
+                    executionContext?.let { "\n" + it.description(rootAvailable) }.orEmpty(),
                 ),
             )
         }
@@ -225,7 +256,14 @@ internal object AgentPromptBuilder {
                 appendLine("<memory_core>")
                 appendLine(context.coreContent)
                 if (context.coreTruncated) {
-                    appendLine("[核心记忆超出自动注入预算，按需调用 memory_get 读取其余内容]")
+                    // 只说"超预算"没有用：模型不知道缺什么、也不知道从哪继续读。
+                    // 给出注入进度和续读锚点，它才能自己决定要不要补读。
+                    appendLine(
+                        "[核心记忆已注入 ${context.coreInjectedLines}/${context.coreTotalLines} 行，" +
+                            "超出 ${context.coreBudgetChars} 字预算的部分未注入" +
+                            (context.coreNextLine?.let { "；需要时用 memory_get(start_line=$it) 从第 $it 行继续读" }
+                                ?: "") + "]",
+                    )
                 }
                 appendLine("</memory_core>")
             }
@@ -234,6 +272,9 @@ internal object AgentPromptBuilder {
                 appendLine("<memory_headings>")
                 appendLine(context.headingIndex)
                 appendLine("</memory_headings>")
+                if (context.headingWarning.isNotBlank()) {
+                    appendLine("[${context.headingWarning}]")
+                }
             }
         }.trim()
         return AgentMessage.system(body)

@@ -174,11 +174,25 @@ internal object VertexContentHistory {
                     else -> null
                 }
             }
+            // 工具结果无法回挂原生 functionResponse（原生 parts 缺失或调用标识失配）时，
+            // 仍以用户回合送出图片，不能随文本历史一起静默丢掉像素。
+            val orphanToolImages = (message as? AgentMessage.ToolResult)
+                ?.takeIf { it.toolCallId !in liveCalls }
+                ?.images
+                .orEmpty()
             if (
                 index < start ||
                 (message is AgentMessage.Assistant && nativeParts == null) ||
-                (message is AgentMessage.ToolResult && message.toolCallId !in liveCalls)
+                (message is AgentMessage.ToolResult && message.toolCallId !in liveCalls && orphanToolImages.isEmpty())
             ) {
+                if (orphanToolImages.isNotEmpty()) {
+                    flushHistory()
+                    val parts = JSONArray()
+                    parts.put(JSONObject().put("text", GeminiHistoryFormatter.formatMessage(message)))
+                    for (image in orphanToolImages) parts.put(imagePart(image.reference, image.mimeType))
+                    appendTurn("user", parts)
+                    continue
+                }
                 history += GeminiHistoryFormatter.formatMessage(message)
                 continue
             }
@@ -206,7 +220,19 @@ internal object VertexContentHistory {
                 }
                 is AgentMessage.ToolResult -> {
                     val callId = message.toolCallId
-                    val call = liveCalls.remove(callId) ?: continue
+                    val call = liveCalls.remove(callId)
+                    if (call == null) {
+                        // 无法回挂原生 functionResponse 时图片仍以用户回合送出，不得静默丢。
+                        if (message.images.isNotEmpty()) {
+                            val parts = JSONArray()
+                            parts.put(JSONObject().put("text", GeminiHistoryFormatter.formatMessage(message)))
+                            for (image in message.images) parts.put(imagePart(image.reference, image.mimeType))
+                            appendTurn("user", parts)
+                        } else {
+                            history += GeminiHistoryFormatter.formatMessage(message)
+                        }
+                        continue
+                    }
                     val responsePayload = parseResponseObject(message.content)
                     val functionResponse = JSONObject()
                         .put("name", call.name)

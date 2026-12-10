@@ -46,7 +46,32 @@ class AgentSensitiveTranscriptTest {
 
         assertFalse(encoded.contains("敏感值"))
         assertFalse(encoded.contains("secret-value"))
-        assertTrue(encoded.contains("redacted"))
+        assertTrue(
+            "参数应被脱敏占位替换",
+            encoded.contains(AgentConversationCodec.REDACTED_ARGUMENTS_PLACEHOLDER),
+        )
         assertTrue(encoded.contains("未写入持久会话"))
+    }
+
+    @Test
+    fun clipboardAndContextResultsAreRedactedByName() {
+        listOf("get_clipboard", "get_current_context").forEach { name ->
+            val messages = listOf(
+                AgentMessage.assistant(
+                    toolCalls = listOf(AgentModelClient.ToolCall(id = "c1", name = name, argumentsJson = "{}")),
+                ),
+                AgentMessage.ToolResult(
+                    toolCallId = "c1",
+                    content = "SECRET_CLIPBOARD_PASSWORD_123",
+                ),
+            )
+            val encoded = AgentConversationCodec.transcript(
+                messages = messages,
+                startIndex = 0,
+                sensitiveToolCallIds = emptySet(),
+            ).joinToString { it.content + it.toolCallsJson }
+            assertFalse("$name 原始结果不得入历史: $encoded", encoded.contains("SECRET_CLIPBOARD"))
+            assertTrue("$name 应脱敏为省略文案", encoded.contains("未写入持久会话"))
+        }
     }
 }

@@ -26,7 +26,11 @@ internal class ConversationHistoryTool(
         val entries = JSONArray()
         while (index < history.size && remaining > 0 && entries.length() < MAX_ENTRIES_PER_PAGE) {
             val message = history[index]
-            val text = AgentConversationCodec.toHistoryEntryJson(message).toString()
+            // 敏感调用骨架不得在历史查询里重新暴露（fork 的出口投影），
+            // 序列化仍走上游的 toHistoryEntryJson。
+            val text = AgentConversationCodec.toHistoryEntryJson(
+                AgentConversationCodec.projectForHistoryRead(message),
+            ).toString()
             if (query.isBlank()) {
                 require(offset <= text.length)
                 var end = minOf(text.length, offset + remaining)

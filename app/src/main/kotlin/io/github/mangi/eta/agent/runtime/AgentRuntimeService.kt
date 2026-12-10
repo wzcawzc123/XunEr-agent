@@ -156,6 +156,14 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         return false
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // 横竖屏切换后旧的 glow 高度是上一方向的，不重算会只渲染半屏。
+        overlayHost.refreshGlowHeight()
+        // 部分 ROM 在本回调之后才把新尺寸落到 Display：下一帧再取一次，避免偶发仍半屏。
+        overlayHost.refreshGlowHeight(nextFrame = true)
+    }
+
     override fun onDestroy() {
         destroyed = true
         if (activeInstance === this) activeInstance = null

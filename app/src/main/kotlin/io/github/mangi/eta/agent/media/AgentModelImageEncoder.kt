@@ -5,8 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -22,6 +24,31 @@ import kotlin.math.sqrt
 
 internal const val MAX_SCREEN_IMAGE_BYTES = 32 * 1024 * 1024
 internal const val CHAT_PREVIEW_MAX_LONG_EDGE = 1_920
+
+/**
+ * 用户附件按字节判定降级的门槛（12MiB）：超过即走降级发送档，不再整张原样发出。
+ * 对照 ad82c858 的 MAX_AGENT_IMAGE_BYTES 语义；在当前预算架构里它只承担「降级门槛」这一个角色，
+ * 读取上限见 [MAX_USER_ATTACHMENT_INPUT_BYTES]，截图通道上限见 [MAX_SCREEN_IMAGE_BYTES]。
+ */
+internal const val MAX_AGENT_IMAGE_BYTES = 12 * 1024 * 1024
+
+/** 用户附件视觉发送档的上限：长边与像素。超限即降级，不看字节数。 */
+internal const val USER_ATTACHMENT_MAX_LONG_EDGE = 1_600
+internal const val USER_ATTACHMENT_MAX_PIXELS = 1_500_000L
+
+/**
+ * 触发降级的像素门槛（约 400 万）。
+ *
+ * 定在 4MP 而不是 1.5MP：竖长截图（如 873×1920）像素低但长边高，按长边判会白白丢掉 17% 清晰度；
+ * 而相机照片 4000×3000 = 1200 万像素远超此线，正是需要降级的那一类。
+ */
+internal const val USER_ATTACHMENT_DOWNSCALE_PIXELS = 4_000_000L
+
+/**
+ * 用户附件（相机/相册）的输入读取上限：40MiB。发送前按视觉发送档降级，
+ * 所以输入可以放宽——否则「一张 15MiB 的照片」在进入编码器前就被整张拒绝。
+ */
+internal const val MAX_USER_ATTACHMENT_INPUT_BYTES = 40 * 1024 * 1024
 
 /**
  * 模型发送前的图片预算约束：将「用户原图大小」与「模型协议上限」解耦。
@@ -95,6 +122,64 @@ internal object AgentModelImageEncoder {
         source = source,
         mimeHint = mimeHint,
         budget = budget,
+    )
+
+    /**
+     * 用户附件是否超出视觉发送档，需要走降级编码。
+     *
+     * 只看字节数的判定漏掉了最常见的一种：手机相机 4000×3000 的 JPEG 通常只有 3–6MiB，
+     * 字节数远低于 12MiB，却按原图整张发出（Provider 侧像素超限、请求体虚高）。
+     * 这里按总像素兜住：4MP 以下原样保真，之上降到 [userAttachmentBudget]。
+     * 不按长边判——竖长截图（873×1920）像素很低，按长边判会白丢清晰度。
+     */
+    fun exceedsUserAttachmentLimits(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return false
+        if (bytes.size > MAX_AGENT_IMAGE_BYTES) return true
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        return exceedsUserAttachmentLimits(
+            declaredBytes = bytes.size.toLong(),
+            width = options.outWidth,
+            height = options.outHeight,
+        )
+    }
+
+    /**
+     * 已知字节数与解码边界时的同一判定（可 seek 流入口复用，避免整读原图）。
+     * 解码失败（宽高 ≤ 0）按字节判定兜底。
+     */
+    fun exceedsUserAttachmentLimits(declaredBytes: Long, width: Int, height: Int): Boolean {
+        if (declaredBytes > MAX_AGENT_IMAGE_BYTES) return true
+        if (width <= 0 || height <= 0) return false
+        return width.toLong() * height > USER_ATTACHMENT_DOWNSCALE_PIXELS
+    }
+
+    /**
+     * 用户附件的视觉发送档：长边 ≤1600px（[USER_ATTACHMENT_MAX_LONG_EDGE]）、
+     * 总像素 ≤150 万（[USER_ATTACHMENT_MAX_PIXELS]，超过就按需采样降级）。
+     *
+     * ★ 不能复用 [attachment] / 工具视觉档：那些档保持原尺寸
+     * （有回归测试断言 3200×2400 不被缩放），而这里必须降级。历史 bug 就是复用导致的：
+     * scale 恒为 1.0、采样比恒为 1，文档写着「按需采样解码到 1600px」实际从不降级，
+     * 超大附件整张原样发出，到 Provider 那里被拒或静默丢。
+     */
+    fun userAttachmentBudget(budget: ModelImageBudget = ModelImageBudget.DEFAULT): ModelImageBudget =
+        budget.copy(
+            maxEdgePx = USER_ATTACHMENT_MAX_LONG_EDGE,
+            maxPixels = USER_ATTACHMENT_MAX_PIXELS,
+        )
+
+    /** 用户附件（相机/相册）降级档编码：按 [userAttachmentBudget] 采样解码到视觉发送档以内。 */
+    fun userAttachment(
+        bytes: ByteArray,
+        source: String,
+        mimeHint: String = "image/jpeg",
+        budget: ModelImageBudget = ModelImageBudget.DEFAULT,
+    ): AgentModelClient.ModelImage? = encodeStreamForModel(
+        openStream = { ByteArrayInputStream(bytes) },
+        source = source,
+        mimeHint = mimeHint,
+        budget = userAttachmentBudget(budget),
     )
 
     fun encodeFileForModel(
@@ -219,16 +304,46 @@ internal object AgentModelImageEncoder {
         val decoded = openStream().use { input ->
             BitmapFactory.decodeStream(input, null, options)
         } ?: return null
+        // 解码器不应用 EXIF 方向：竖拍照片原样重编码会躺着，按 EXIF 转正后再按预算编码。
+        val oriented = applyOrientation(decoded, readExifOrientation(openStream))
         return try {
             encodeBitmapWithinBudget(
-                bitmap = decoded,
+                bitmap = oriented,
                 source = source,
                 budget = budget,
                 flattenAlpha = !bounds.mimeType.equals("image/jpeg", ignoreCase = true),
             )
         } finally {
+            if (!oriented.isRecycled && oriented !== decoded) oriented.recycle()
             if (!decoded.isRecycled) decoded.recycle()
         }
+    }
+
+    /** EXIF 方向；读不到或格式不支持时按正常方向处理。 */
+    private fun readExifOrientation(openStream: () -> InputStream): Int = runCatching {
+        openStream().use { input ->
+            ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+    /** 按 EXIF 方向转正位图；已经是正常方向时原样返回同一个对象（不额外拷贝）。 */
+    private fun applyOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        if (orientation == ExifInterface.ORIENTATION_NORMAL || orientation == ExifInterface.ORIENTATION_UNDEFINED) return bitmap
+        val matrix = android.graphics.Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+            // 5/7 是带镜像的 90°/270°，与 6/8 区分开，否则会左右颠倒。
+            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.setRotate(270f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
+            else -> return bitmap
+        }
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
     }
 
     private fun encodeBitmapWithinBudget(

@@ -1064,6 +1064,33 @@ internal class AgentAppState(
     }
 
     /** 聊天内切换同时改当前会话绑定与默认模型；默认模型供新会话和系统助手入口使用。 */
+    /**
+     * 编辑重发的前缀体积守卫：前缀 = 被编辑消息之前的历史，其后内容会被丢弃，
+     * 所以只看这一段加上固定开销是否已经装不下。用轻量 token 估算（ASCII 3 字 ≈ 1 token、
+     * 非 ASCII 1 字 ≈ 1 token），对「接近上限」的粗判足够，不必引入完整预算模型。
+     */
+    private fun guardHistoryPrefix(
+        prefix: List<AgentModelClient.ConversationMessage>,
+        entryLabel: String,
+    ): Boolean {
+        if (prefix.isEmpty()) return false
+        // 会话绑定的模型窗口优先：run 用的是 effectiveModelId，不是全局选中的那个。
+        val boundWindow = providers.enabledModel(homeState.effectiveModelId)
+            ?.model?.let { it.contextWindowOverride ?: it.contextWindow }
+        val guardWindow = guardContextWindow(boundWindow, AgentModelClient.loadConfig().contextWindow)
+        val estimate = estimateHistoryTokens(prefix) + TOOL_SCHEMA_RESERVE_TOKENS
+        // 阈值留 5% 余量（与硬裁剪 0.95 对齐），避免在窗口边界处发出必败请求。
+        if (guardWindow > 0 && estimate >= (guardWindow * 0.95).toInt()) {
+            Toast.makeText(
+                appContext,
+                "${entryLabel}的前缀历史接近上下文上限，建议先手动压缩历史或新建会话；本次未发送",
+                Toast.LENGTH_LONG,
+            ).show()
+            return true
+        }
+        return false
+    }
+
     fun selectModel(modelId: String) {
         if (
             !homeState.isConversationLoaded ||
@@ -1886,6 +1913,13 @@ internal class AgentAppState(
             cancelMessageEdit()
             return
         }
+        // 编辑重发：前缀历史已接近窗口上限时直接拦截。这类请求发出去必然被 Provider 拒绝，
+        // 白烧一次失败 + 重试退避，用户还以为是网络问题。拦截后退出编辑态但保留正在编辑的
+        // 文本（keepCurrentInput），用户改短后可直接重发，不用重新翻历史。
+        if (editBoundary != null && guardHistoryPrefix(editBoundary.historyPrefix, "编辑重发")) {
+            cancelMessageEdit(keepCurrentInput = true)
+            return
+        }
 
         val conversationId = selectedConversationId ?: newConversationId().also { newId ->
             selectedConversationId = newId
@@ -2082,14 +2116,14 @@ internal class AgentAppState(
             messages = messages,
             state = if (preserveCurrentDraft) {
                 state.copy(
-                    history = history,
-                    journal = editBoundary?.journalPrefix ?: state.journal,
+                    // 截断 prefix 为空时不要回退到全量 journal（方向相反：会把未截断的历史整个带出）。
+                    journal = editBoundary?.journalPrefix?.takeIf { it.isNotEmpty() } ?: state.journal,
                     messageEdit = null,
                 )
             } else {
                 state.copy(
-                    history = history,
-                    journal = editBoundary?.journalPrefix ?: state.journal,
+                    // 截断 prefix 为空时不要回退到全量 journal（方向相反：会把未截断的历史整个带出）。
+                    journal = editBoundary?.journalPrefix?.takeIf { it.isNotEmpty() } ?: state.journal,
                     input = "",
                     pendingImages = emptyList(),
                     pendingFileReferences = emptyList(),
@@ -2149,16 +2183,13 @@ internal class AgentAppState(
         if (boundary.contextWasCompacted) showCompactedRevisionNotice()
     }
 
-    fun cancelMessageEdit() {
+    /**
+     * 退出编辑态。前缀拦截时传 [keepCurrentInput]：用户刚编辑的文本留在输入框
+     * （改短后可直接重发），不恢复成进入编辑前的草稿。
+     */
+    fun cancelMessageEdit(keepCurrentInput: Boolean = false) {
         val edit = homeState.messageEdit ?: return
-        updateCurrentConversation(
-            homeState.copy(
-                input = edit.previousInput,
-                pendingImages = edit.previousImages,
-                pendingFileReferences = edit.previousFileReferences,
-                messageEdit = null,
-            )
-        )
+        updateCurrentConversation(editCancelState(homeState, edit, keepCurrentInput))
     }
 
     fun messageRevisionImpact(messageId: String): MessageRevisionImpact? =
@@ -2986,6 +3017,14 @@ internal class AgentAppState(
         const val LEGACY_STOPPED_ERROR = "已停止"
         const val SYNTHETIC_STATUS_STOPPED = "eta_status:stopped"
 
+        /**
+         * 工具 schema 的固定开销预留（token）。
+         *
+         * 前缀守卫估算只数「消息」，但请求里还有 tools 数组——常用档约 15k token。
+         * 不预留这一块，估算会系统性偏乐观，正好在窗口边界处漏放必败请求。
+         */
+        private const val TOOL_SCHEMA_RESERVE_TOKENS = 16_000
+
         fun emptyChatState(thinkingEnabled: Boolean): AgentChatHomeUiState =
             emptyChatState(ReasoningEffort.fromLegacy(thinkingEnabled))
 
@@ -3019,3 +3058,64 @@ private fun String.isReadOnlyExternalArchiveConversation(): Boolean =
 private fun agentBooleanForUi(key: String): Boolean {
     return Prefs.isEnabled(key)
 }
+
+/**
+ * 退出编辑态的界面状态。
+ *
+ * [keepCurrentInput]=true（前缀拦截路径）：用户刚编辑的文本留在输入框里，
+ * 改短后可直接重发；否则恢复进入编辑前的草稿。
+ */
+internal fun editCancelState(
+    state: AgentChatHomeUiState,
+    edit: MessageEditUiState,
+    keepCurrentInput: Boolean,
+): AgentChatHomeUiState =
+    if (keepCurrentInput) {
+        state.copy(messageEdit = null)
+    } else {
+        state.copy(
+            input = edit.previousInput,
+            pendingImages = edit.previousImages,
+            pendingFileReferences = edit.previousFileReferences,
+            messageEdit = null,
+        )
+    }
+
+/**
+ * 轻量 token 估算（只看正文、推理内容与工具调用／结果 JSON，不含 tools 定义与结构开销）。
+ *
+ * 口径：ASCII 3 字 ≈ 1 token、非 ASCII 1 字 ≈ 1 token。用于「前缀是否已接近窗口上限」的
+ * 粗判——宁可略保守，也不引入完整预算模型（那需要 tokenizer，代价远超收益）。
+ */
+internal fun estimateHistoryTokens(messages: List<AgentModelClient.ConversationMessage>): Int {
+    var tokens = 0
+    for (message in messages) {
+        tokens += textTokens(message.content)
+        tokens += textTokens(message.reasoningContent)
+        // 大参数／大结果以 JSON 存在 toolCallsJson／contentJson，与正文同等计入——
+        // 漏算会让前缀被低估，装不下必败请求反而被放行。
+        tokens += textTokens(message.toolCallsJson)
+        tokens += textTokens(message.contentJson)
+    }
+    return tokens
+}
+
+/** 单段文本的 token 估算，口径见 [estimateHistoryTokens]。 */
+internal fun textTokens(text: String): Int {
+    if (text.isEmpty()) return 0
+    var ascii = 0
+    var other = 0
+    text.codePoints().forEach { codePoint -> if (codePoint < 128) ascii++ else other++ }
+    // 向上取整：残留的 1-2 个 ASCII 也按 1 token 计，避免估算系统性偏小。
+    return (ascii + 2) / 3 + other
+}
+
+/**
+ * 前缀守卫使用的上下文窗口。会话绑定的模型优先，其次才是全局选中模型。
+ *
+ * 只看 `loadConfig()` 会算错：它读的是全局运行时配置（当前选中的模型），
+ * 而 run 实际用的是会话记住的 `effectiveModelId`。两个模型窗口不同时，
+ * 守卫会误拦合法重发，或者漏放必败请求。
+ */
+internal fun guardContextWindow(bound: Int?, global: Int?): Int =
+    bound?.takeIf { it > 0 } ?: global?.takeIf { it > 0 } ?: 128_000

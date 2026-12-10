@@ -247,6 +247,7 @@
   <string name="ui_misc_enabled_with_value">已開啟 · %1$s</string>
   <string name="ui_misc_saving">儲存中…</string>
   <string name="ui_misc_image_saved_gallery">已儲存到相簿 Pictures/Eta</string>
+  <string name="ui_misc_image_saved_gallery_preview">原圖不可用，已儲存預覽圖</string>
   <string name="ui_misc_save_failed_retry">儲存失敗，請重試</string>
   <string name="ui_misc_share">分享</string>
   <string name="ui_misc_share_failed">分享失敗</string>

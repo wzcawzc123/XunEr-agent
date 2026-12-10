@@ -22,6 +22,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -39,6 +40,9 @@ internal class AgentAttachmentController(
 
     private var ownerVersion = 0L
 
+    /** 附件串行队列：保证多选图片按点选顺序进入待发送列表，见 attachImage 注释。 */
+    private val attachQueue = kotlinx.coroutines.sync.Mutex()
+
     /** 切换、新建、删除或修订会话时递增所有权版本，丢弃旧会话的异步附件结果。 */
     fun invalidatePendingOwner() {
         ownerVersion += 1
@@ -46,6 +50,15 @@ internal class AgentAttachmentController(
 
     fun attachImage(uri: String) {
         scope.launch(Dispatchers.IO) {
+            // 串行化：Photo Picker 一次最多返回 9 个 URI，逐个调用本方法。若并发 stage，
+            // 「先处理完的先入列表」会让附件顺序随图片大小错乱——用户按相册顺序点选，
+            // 结果大图排到后面（真机复现）。串行保证入列顺序 == 点选顺序。
+            attachQueue.withLock { stageAndAppend(uri) }
+        }
+    }
+
+    /** 单张附件的实际处理：解码落盘后追加到待发送列表。调用方负责串行化。 */
+    private suspend fun stageAndAppend(uri: String) {
             try {
                 val staged = AgentImageCodec.stageAttachment(
                     context = appContext,
@@ -62,7 +75,7 @@ internal class AgentAttachmentController(
                                 Toast.LENGTH_SHORT,
                             ).show()
                         }
-                        return@launch
+                        return
                     }
                     AgentImageCodec.StageResult.InvalidImage -> {
                         withContext(Dispatchers.Main) {
@@ -72,7 +85,7 @@ internal class AgentAttachmentController(
                                 Toast.LENGTH_SHORT,
                             ).show()
                         }
-                        return@launch
+                        return
                     }
                 }
                 val preview = AgentImageCodec.previewFromReference(appContext, image)
@@ -85,7 +98,7 @@ internal class AgentAttachmentController(
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
-                    return@launch
+                    return
                 }
                 val pending = PendingImageUi(
                     id = "img-${UUID.randomUUID()}",
@@ -110,7 +123,6 @@ internal class AgentAttachmentController(
                     }
                 }
             }
-        }
     }
 
     fun removePendingImage(id: String) {

@@ -17,7 +17,7 @@ internal object GeminiHistoryFormatter {
     fun findRunStartIndex(messages: List<AgentMessage>): Int =
         messages.indexOfFirst { it is AgentMessage.User && it.isRunStart }
             .takeIf { it >= 0 }
-            ?: messages.indexOfLast { it is AgentMessage.User && !it.isTransientObservation }
+            ?: messages.indexOfLast { it is AgentMessage.User && !it.isEphemeralTurn }
                 .takeIf { it >= 0 }
             ?: messages.size
 

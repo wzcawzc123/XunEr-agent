@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.core.AndroidAgentLogger
+
 import android.content.Context
 import android.view.Display
 import io.github.mangi.eta.EtaApp
@@ -10,12 +12,20 @@ import io.github.mangi.eta.agent.device.DeviceControlUnavailableException
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
+import io.github.mangi.eta.agent.web.AgentWebTools
+import io.github.mangi.eta.agent.web.HavenSearch
+import io.github.mangi.eta.agent.web.ImageSearch
+import io.github.mangi.eta.agent.web.PixivSearch
+import io.github.mangi.eta.agent.web.WebHttpTransport
+import io.github.mangi.eta.agent.model.AgentToolCallValidator
 import io.github.mangi.eta.agent.media.ModelImageBudget
+import org.json.JSONArray
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.AgentSensitiveToolPolicy
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.runtime.AgentAppContext
@@ -26,9 +36,16 @@ import io.github.mangi.eta.agent.skill.SkillIndexService
 import io.github.mangi.eta.agent.skill.SkillLoader
 import io.github.mangi.eta.agent.skill.SkillPackageInstaller
 import io.github.mangi.eta.agent.skill.SkillResourceReader
+import io.github.mangi.eta.agent.skill.SkillResourceReadResult
+import io.github.mangi.eta.agent.skill.GitHubSkillRepositoryParser
+import io.github.mangi.eta.agent.skill.GitHubSkillInspection
+import io.github.mangi.eta.agent.skill.GitHubSkillRepository
+import io.github.mangi.eta.agent.skill.GitHubSkillSourceException
+import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentPaths
+import io.github.mangi.eta.agent.terminal.linux.InstallerShellRunner
+import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.terminal.DetachedTaskSupervisor
 import io.github.mangi.eta.agent.terminal.RootShellTerminalController
-import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.agent.tool.chat.AgentImageTools
@@ -38,13 +55,14 @@ import io.github.mangi.eta.agent.tool.device.AppLaunchTools
 import io.github.mangi.eta.agent.tool.device.DeviceContextTool
 import io.github.mangi.eta.agent.tool.device.GuiInteractionTools
 import io.github.mangi.eta.agent.tool.device.InvalidToolArgumentException
-import io.github.mangi.eta.agent.web.AgentWebTools
-import io.github.mangi.eta.agent.web.WebHttpTransport
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AgentLogger
+import io.github.mangi.eta.agent.memory.AgentMemoryGauge
+
 import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryMutation
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
+import io.github.mangi.eta.data.repository.AgentMemoryStore
 import io.github.mangi.eta.data.repository.AgentMemoryWriteResult
 import io.github.mangi.eta.data.repository.WebToolsSettingsRepository
 import java.util.Locale
@@ -77,6 +95,13 @@ internal class AgentLocalTools(
         runBlocking { AgentMemoryRepository.isEnabled() }
     },
     private val memoryWritable: Boolean = true,
+    /**
+     * 与会话注入侧**同一个**上下文窗口，用于 memory_get 回报核心区水位。
+     *
+     * 传 null 会落到 128k 默认基准 —— 真实窗口是 32k 时，注入侧报 23%、工具报 93%，
+     * 模型会据此把一个健康的记忆核心区砍掉。所以必须由调用方传入真实窗口。
+     */
+    private val memoryContextWindow: () -> Int? = { null },
     private val screenshotExcludedPackages: () -> Set<String> = { emptySet() },
     private val screenObservationProvider: (
         (AgentScreenObservationContract.Options) -> RootShellDeviceController.Observation
@@ -111,6 +136,30 @@ internal class AgentLocalTools(
     private var activeDisplayId: Int = Display.DEFAULT_DISPLAY
 
     private val browserSessionRef = lazy { browserSession ?: AgentBrowserSession() }
+    /** schema 无关的参数体检器：畸形 JSON / 脱敏重放 / XML 粘包残渣的运行时拦截。 */
+    private val argumentGuard = AgentToolCallValidator(JSONArray())
+
+    /**
+     * schema 级参数校验器：把目录里声明的 minLength / 枚举 / additionalProperties 约束
+     * 在运行时真正执行。schema 用全量能力目录构建（参数形状与能力开关无关），
+     * 能力门控由各工具入口单独把守。
+     */
+    private val schemaGuard: AgentToolCallValidator by lazy {
+        AgentToolCallValidator(
+            AgentToolCatalog.build(
+                terminalTools = true,
+                browserTools = true,
+                deviceDirectTools = true,
+                deviceSensitiveReadTools = true,
+                deviceSensitiveActionTools = true,
+                skillGitHubDiscovery = true,
+                skillGitHubInstall = true,
+                memoryTools = true,
+                memoryWritable = true,
+                localWebSearch = true,
+            ),
+        )
+    }
     private val deviceController = RootShellDeviceController(logger, screenshotExcludedPackages, rootAvailable)
     private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)
     private val structuredDeviceTools = AgentStructuredDeviceTools(
@@ -121,8 +170,11 @@ internal class AgentLocalTools(
         foregroundAction = ::executeForegroundIntent,
     )
     private val imageTools = AgentImageTools(context, rootCommandExecutor, rootAvailable, imageBudgetProvider)
+    // 图片搜索与 web_search/fetch_url 共用同一传输层（WebHttpTransport 有活跃调用状态，
+    // 每次 new 会泄漏且无法统一取消；close 幂等，AgentWebTools.close() 会一并释放）。
+    private val imageSearchTransport = WebHttpTransport(AgentHttpClient.client)
     private val webTools = AgentWebTools(
-        transport = WebHttpTransport(AgentHttpClient.client),
+        transport = imageSearchTransport,
         localNetworkAccess = { LocalNetworkPermission.accessState(context).name.lowercase(Locale.ROOT) },
         runtimeConfig = { runBlocking { WebToolsSettingsRepository.resolveRuntimeConfig(context) } },
     )
@@ -178,6 +230,7 @@ internal class AgentLocalTools(
         guiTools.clearObservation()
         if (browserSessionRef.isInitialized()) browserSessionRef.value.interruptAgentAction(browserRunId)
         webTools.close()
+        imageSearchTransport.close()
         terminalController.interruptAll()
         deviceController.close()
         rootCommandExecutor.close()
@@ -213,8 +266,18 @@ internal class AgentLocalTools(
                     sensitive = AgentSensitiveToolPolicy.isSensitive(toolCall.name),
                 )
             }
+            // 参数体检（无 schema）：畸形 JSON / 脱敏重放 / XML 粘包残渣，给出可执行引导。
+            // 顺序在权限门禁之前：参数畸形时连「该不该执行」都无从判断，先给出可执行的修正指引。
+            argumentGuard.validateArguments(toolCall)?.let { guidance ->
+                return@runCatching textResult(errorResult("INVALID_ARGUMENT", guidance))
+            }
             deviceToolPermissionError(toolCall.name)?.let { return@runCatching it }
             memoryToolPermissionError(toolCall.name)?.let { return@runCatching it }
+            familyToolPermissionError(toolCall.name)?.let { return@runCatching it }
+            // schema 级校验（只校验已声明工具；legacy 兼容名与未知名交给派发处理）。
+            schemaGuard.validateDeclared(toolCall)?.let { guidance ->
+                return@runCatching textResult(errorResult("INVALID_ARGUMENT", guidance))
+            }
             if (guiGeneration != null && !guiTools.matchesGeneration(guiGeneration)) {
                 guiTools.clearObservation()
                 if (AgentToolRequirements.requiresFreshObservation(toolCall.name)) {
@@ -259,6 +322,34 @@ internal class AgentLocalTools(
                     textResult(appLaunchTools.openUri(args))
                 }
                 "browser_use" -> browserUse(args, toolCall.id)
+                // 图片搜索（移植自 FvcJier/Eta_FJ）：Pixiv 与通用图源统一入口，
+                // pixiv_search 只是把 source 固定成 pixiv 的别名。
+                ImageSearch.TOOL_NAME, PixivSearch.TOOL_NAME -> {
+                    if (!browserToolsEnabled()) {
+                        textResult(errorResult("BROWSER_TOOLS_DISABLED", "请先启用网页搜索、读取与浏览器工具"))
+                    } else {
+                        ImageSearch.execute(
+                            args = if (toolCall.name == PixivSearch.TOOL_NAME) {
+                                args.put("source", "pixiv")
+                            } else {
+                                args
+                            },
+                            pixivEnabled = true,
+                            transport = imageSearchTransport,
+                            webSearch = { webTools.execute("web_search", it) },
+                        )
+                    }
+                }
+                // HentaiHaven 检索：复用同一匿名传输层（无 Cookie、不跟随重定向、有超时上限），
+                // base URL 与域名白名单在客户端里，模型无法改指向。
+                // 同时接受改名前的 haven_search：旧会话继续能重放这类调用。
+                HavenSearch.TOOL_NAME, HavenSearch.LEGACY_TOOL_NAME -> {
+                    if (!browserToolsEnabled()) {
+                        textResult(errorResult("BROWSER_TOOLS_DISABLED", "请先启用网页搜索、读取与浏览器工具"))
+                    } else {
+                        HavenSearch.execute(args, imageSearchTransport)
+                    }
+                }
                 "web_search", "fetch_url" -> {
                     if (!browserToolsEnabled()) textResult(errorResult("BROWSER_TOOLS_DISABLED", "请先启用网页搜索、读取与浏览器工具"))
                     else textResult(webTools.execute(toolCall.name, args))
@@ -294,6 +385,7 @@ internal class AgentLocalTools(
                     structuredDeviceTools.execute(toolCall.name, args)
                         ?: textResult(errorResult("UNKNOWN_TOOL", "未知设备工具"))
                 "read_image" -> fileVisionTool { imageTools.readImage(args) }
+                "read_images" -> fileVisionTool { imageTools.readImages(args) }
                 in AgentTerminalToolCatalog.names -> textResult(
                     terminalTool {
                         if (toolCall.name == "terminal" && args.optString("action").equals("check_root", ignoreCase = true)) {
@@ -321,14 +413,22 @@ internal class AgentLocalTools(
             }
         }.getOrElse { throwable ->
             if (throwable is AgentRunCancelledException) throw throwable
+            val errorCode = when (throwable) {
+                is InvalidToolArgumentException, is JSONException -> "INVALID_ARGUMENT"
+                is DeviceControlUnavailableException -> "ACCESSIBILITY_UNAVAILABLE"
+                is ActiveDisplayUnavailableException -> "DISPLAY_UNAVAILABLE"
+                else -> "TOOL_ERROR"
+            }
+            if (errorCode == "INVALID_ARGUMENT") {
+                // 诊断（不记参数值）：参数解析/校验失败时记录元数据，定位参数在哪层丢失。
+                runCatching { AndroidAgentLogger.warn(
+                    "args_diag stage=execute_parse parse=fail tool=${toolCall.name} " +
+                        "argLen=${toolCall.argumentsJson.length} err=${throwable.javaClass.simpleName}",
+                ) }
+            }
             textResult(
                 errorResult(
-                    code = when (throwable) {
-                        is InvalidToolArgumentException, is JSONException -> "INVALID_ARGUMENT"
-                        is DeviceControlUnavailableException -> "ACCESSIBILITY_UNAVAILABLE"
-                        is ActiveDisplayUnavailableException -> "DISPLAY_UNAVAILABLE"
-                        else -> "TOOL_ERROR"
-                    },
+                    code = errorCode,
                     message = throwable.message ?: throwable.javaClass.simpleName,
                 ),
             )
@@ -405,21 +505,51 @@ internal class AgentLocalTools(
         )
     }
 
+    /**
+     * 终端/浏览器工具族的权限门禁（与派发分支内的检查同源）：
+     * 让「未启用」优先于 schema 参数校验报错——权限错误比「参数不合法」更可执行，
+     * 派发分支内的检查继续兜底（executeLocal 与派发各查一次，幂等）。
+     */
+    private fun familyToolPermissionError(toolName: String): AgentModelClient.ToolResult? = when {
+        toolName == "read_image" ||
+            toolName == "read_images" ||
+            toolName in AgentTerminalToolCatalog.names ||
+            toolName in AgentFileToolCatalog.names ->
+            if (!terminalToolsEnabled()) {
+                textResult(errorResult("TERMINAL_TOOLS_DISABLED", "请先启用终端/文件工具"))
+            } else null
+        toolName == "web_search" || toolName == "fetch_url" ->
+            if (!browserToolsEnabled()) {
+                textResult(errorResult("BROWSER_TOOLS_DISABLED", "请先启用网页搜索、读取与浏览器工具"))
+            } else null
+        else -> null
+    }
+
     private fun memoryGet(args: JSONObject): String = try {
-        val result = AgentMemoryRepository.read(
-            query = args.optString("query").takeIf(String::isNotBlank),
-            startLine = args.optInt("start_line", 1),
-            maxChars = args.optInt("max_chars", 12_000),
-        )
+        val maxChars = args.optInt("max_chars", 12_000)
+        val section = args.optString("section").takeIf(String::isNotBlank)
+        // section 优先：按标题取整节比"行号翻页"稳定，也不会被别处插入的行挤偏。
+        val result = if (section != null) {
+            AgentMemoryRepository.readSection(section, maxChars)
+        } else {
+            AgentMemoryRepository.read(
+                query = args.optString("query").takeIf(String::isNotBlank),
+                startLine = args.optInt("start_line", 1),
+                maxChars = maxChars,
+            )
+        }
         JSONObject()
             .put("ok", true)
             .put("revision", result.snapshot.revision)
             .put("bytes", result.snapshot.byteSize)
             .put("line_count", result.snapshot.lineCount)
+            .put("section", section ?: JSONObject.NULL)
             .put("start_line", result.startLine ?: JSONObject.NULL)
             .put("end_line", result.endLine ?: JSONObject.NULL)
             .put("matched_lines", result.matchedLines)
             .put("has_more", result.hasMore)
+            // 与注入侧同口径的核心区水位：让模型知道"核心区是不是快满了"，而不是靠猜。
+            .put("core_usage", AgentMemoryGauge.report(result.snapshot, memoryContextWindow()))
             .put("content", result.content)
             .toString()
     } catch (failure: AgentMemoryException) {
@@ -428,7 +558,20 @@ internal class AgentLocalTools(
 
     private fun memoryWrite(args: JSONObject): String = try {
         val revision = args.getString("revision")
-        val mutation = when (args.getString("mode")) {
+        val mode = args.getString("mode")
+        val mutation = when (mode) {
+            "replace_text" -> AgentMemoryMutation.ReplaceText(
+                revision = revision,
+                oldText = args.requiredText("old_text"),
+                // 缺省即删除太危险：模型漏传 new_text 会静默删掉一段内容。要求显式给出。
+                newText = args.explicitText("new_text"),
+            )
+            "replace_section" -> AgentMemoryMutation.ReplaceSection(
+                revision = revision,
+                section = args.requiredText("section"),
+                // 同上：缺省即删整节，必须显式传空串表示「确实要删」。
+                content = args.explicitText("content"),
+            )
             "replace_range" -> AgentMemoryMutation.ReplaceRange(
                 revision = revision,
                 startLine = args.getInt("start_line"),
@@ -439,15 +582,29 @@ internal class AgentLocalTools(
                 revision = revision,
                 content = args.requiredText("content"),
             )
-            "clear" -> AgentMemoryMutation.Clear(revision)
-            else -> error("不支持的记忆写入模式")
+            "clear" -> {
+                // 清空必须显式回传确认串：一次手滑不该抹掉全部记忆。
+                val confirmation = args.optString("content")
+                if (confirmation != AgentMemoryStore.CLEAR_CONFIRMATION) {
+                    return errorResult(
+                        "MEMORY_CLEAR_UNCONFIRMED",
+                        "清空全部记忆需要在 content 传 \"${AgentMemoryStore.CLEAR_CONFIRMATION}\"；" +
+                            "只删某一节请用 mode=replace_section 且 content 留空。",
+                    )
+                }
+                AgentMemoryMutation.Clear(revision)
+            }
+            else -> return errorResult("MEMORY_MODE_INVALID", "不支持的记忆写入模式：$mode")
         }
         when (val result = AgentMemoryRepository.mutate(mutation)) {
             is AgentMemoryWriteResult.Success -> JSONObject()
                 .put("ok", true)
+                .put("changed", result.changed)
                 .put("revision", result.snapshot.revision)
                 .put("bytes", result.snapshot.byteSize)
                 .put("line_count", result.snapshot.lineCount)
+                .put("core_usage", AgentMemoryGauge.report(result.snapshot, memoryContextWindow()))
+                .apply { result.warning?.let { put("warning", it) } }
                 .toString()
             is AgentMemoryWriteResult.Conflict -> JSONObject()
                 .put("ok", false)

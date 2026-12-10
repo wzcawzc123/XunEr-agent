@@ -1,7 +1,12 @@
 package io.github.mangi.eta.ui.components.chat
 
 import androidx.compose.runtime.Immutable
+import android.content.Context
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.media.ImageDisplayPayload
+import io.github.mangi.eta.agent.media.ImageDisplayStore
+import io.github.mangi.eta.agent.web.HavenSearch
+import io.github.mangi.eta.agent.web.ImageSearch
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -44,7 +49,9 @@ internal fun List<AgentChatMessageUi>.toWorkSteps(): List<AgentWorkStep> = build
     }
 
     this@toWorkSteps.forEach { message ->
-        if (message is ToolActivityMessageUi && message.toolName !in UNGROUPED_TOOLS) {
+        if (message is ToolActivityMessageUi && message.toolName !in UNGROUPED_TOOLS &&
+            !message.isImageDisplayTool()
+        ) {
             if (run.isNotEmpty() && run.first().toolName != message.toolName) flushRun()
             run += message
         } else {
@@ -56,6 +63,52 @@ internal fun List<AgentChatMessageUi>.toWorkSteps(): List<AgentWorkStep> = build
 }
 
 private val UNGROUPED_TOOLS = setOf("browser_use", "subagent")
+
+/**
+ * 需要在消息流里渲染成独立卡片的工具：不能被收进「工作过程」折叠块或同名工具分组，
+ * 否则卡片永远不可见（v5.9.0 真机 bug；haven_search 首版又踩了一次）。
+ *
+ * **新增任何卡片类工具，必须同时登记两处**：[isImageDisplayTool]（本函数，决定是否折叠）
+ * 与 `ChatMessageItem` 的卡片分发 when（决定渲染哪个卡片）。只加一处不会显示。
+ *
+ * 判定按 **payload 的 card 标记**而非「有没有负载」（5.12.5 起）：
+ * 每次读图都会留一条负载供工具块展开查看，但只有 card=true 的才外露成卡片；
+ * card=false（模型判断「这张我自己看」）走普通工具行，和工作块里其它调用一样。
+ *
+ * 搜图与影片检索是独立 payload 体系，它们本身就是用户要看的结果，始终外露。
+ *
+ * 性能：本判定在时间线每次重组都会对全部工具消息求值，payload 解码（JSON 解析）
+ * 不能对每条命令都跑——先做廉价子串预筛，命中 `images` 键才真正解码。
+ */
+internal fun ToolActivityMessageUi.isImageDisplayTool(): Boolean =
+    ImageSearch.isTool(toolName) || HavenSearch.isTool(toolName) ||
+        imageDisplayPayload()?.card == true
+
+/** 解码一次展示负载；非图片工具或解码失败返回 null。 */
+internal fun ToolActivityMessageUi.imageDisplayPayload(): ImageDisplayPayload? {
+    // 闸门一：只有读图工具能产生展示负载。command 通道是所有工具共用的，
+    // 终端等工具的 command 由模型自由填写，形状与本负载相同，
+    // 不按 toolName 拦掉就等于把「任意本地路径渲染成图片卡片」的口子敞开。
+    if (toolName !in ImageDisplayPayload.TOOL_NAMES) return null
+    val raw = command ?: return null
+    if (!raw.contains(IMAGE_PAYLOAD_HINT)) return null
+    // 闸门二：负载自称的来源必须与实际工具名一致（read_image 的负载不能由 read_images 冒充）。
+    return ImageDisplayPayload.decode(raw)
+        ?.takeIf { it.source == toolName && it.images.isNotEmpty() }
+}
+
+/**
+ * 闸门三（卡片专用）：[imageDisplayPayload] 通过后，还要确认 card=true 且每张图都落在
+ * [ImageDisplayStore] 的管理目录内——只有本应用自己落盘的路径才允许被渲染、保存、分享。
+ *
+ * 不要求文件存在：被清理掉的过期图片仍要由卡片显示「已过期」占位。
+ */
+internal fun ToolActivityMessageUi.imageDisplayCardPayload(context: Context): ImageDisplayPayload? =
+    imageDisplayPayload()?.takeIf { payload ->
+        payload.card && payload.images.all { ImageDisplayStore.isManagedPath(context, it.filePath) }
+    }
+
+private const val IMAGE_PAYLOAD_HINT = "\"images\""
 
 /** 折叠后的工作过程摘要所需计数。 */
 internal data class AgentWorkSummary(

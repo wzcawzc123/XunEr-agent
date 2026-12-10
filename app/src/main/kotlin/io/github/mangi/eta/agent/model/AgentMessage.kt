@@ -33,6 +33,12 @@ internal sealed interface AgentMessage {
         val isTransientObservation: Boolean
             get() = origin == AgentUserTurnOrigin.OBSERVATION
 
+        /** 瞬态回合（工具观察 / 纠偏提醒 / 插话）：不能被当作「最后一条真实用户消息」。 */
+        val isEphemeralTurn: Boolean
+            get() = origin == AgentUserTurnOrigin.OBSERVATION ||
+                origin == AgentUserTurnOrigin.STEERING ||
+                origin == AgentUserTurnOrigin.NUDGE
+
         val isRealUserPrompt: Boolean
             get() = origin == AgentUserTurnOrigin.PROMPT
 
@@ -278,6 +284,9 @@ internal enum class AgentUserTurnOrigin {
     STEERING,
     OBSERVATION,
     COMPACTION_PROMPT,
+
+    /** fork 独有的瞬态纠偏回合（重复调用提醒 / 空回合纠偏）；只随当轮请求发出，不写入持久历史。 */
+    NUDGE,
 }
 
 internal sealed interface AgentUserContentPart {
