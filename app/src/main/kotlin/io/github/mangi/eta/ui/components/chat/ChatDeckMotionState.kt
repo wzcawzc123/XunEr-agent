@@ -21,7 +21,16 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** Distances are in pages, and velocities are in pages per second. */
-internal class ChatDeckMotionState(initialPage: Int, private val lastPage: Int, loop: Boolean = false) {
+internal class ChatDeckMotionState(initialPage: Int, lastPageIndex: Int, loop: Boolean = false) {
+    /**
+     * 末页下标与起始页在构造时就归一化。
+     *
+     * 调用方传 pageCount=0（lastPage=-1）时，原来的 `coerceIn(0, lastPage)` 会因 min>max
+     * 直接抛 IllegalArgumentException；起始页越界同理。归一化后任何路径都不会崩，
+     * Compose 侧仍在入口挡掉空列表（见 ChatLocalImageDeck）。
+     */
+    private val lastPage = lastPageIndex.coerceAtLeast(0)
+    private val startPage = initialPage.coerceIn(0, lastPage)
     val looping = loop && lastPage > 0
 
     /**
@@ -29,22 +38,22 @@ internal class ChatDeckMotionState(initialPage: Int, private val lastPage: Int, 
      * 不用全局变量——列表回收旧 deck 时不能误清新 deck 的回调）。
      */
     var tickHaptic: (() -> Unit)? = null
-    var position by mutableFloatStateOf(initialPage.toFloat())
+    var position by mutableFloatStateOf(startPage.toFloat())
         private set
-    var settledPage by mutableIntStateOf(initialPage)
+    var settledPage by mutableIntStateOf(startPage)
         private set
     var isSettling by mutableStateOf(false)
         private set
 
-    private var targetPage = initialPage
-    private var dragStartPage = initialPage
+    private var targetPage = startPage
+    private var dragStartPage = startPage
     private var settlement: Job? = null
-    private var settleFrom = initialPage.toFloat()
+    private var settleFrom = startPage.toFloat()
 
     /** 拖动过程中每次越过「过半」页边界就 +1，供 UI 触发过程刻度振动。 */
     var dragTick by mutableIntStateOf(0)
         private set
-    private var dragTickPage = initialPage
+    private var dragTickPage = startPage
 
     fun pageAt(slot: Int): Int = if (looping) slot.mod(lastPage + 1) else slot.coerceIn(0, lastPage)
 

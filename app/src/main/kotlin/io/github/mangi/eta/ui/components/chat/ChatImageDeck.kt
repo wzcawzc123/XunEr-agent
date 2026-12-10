@@ -137,6 +137,9 @@ internal fun ChatLocalImageDeck(
     onSelected: (Int) -> Unit = {},
     content: @Composable (page: Int, active: Boolean, modifier: Modifier) -> Unit,
 ) {
+    // pageCount<=0 时下面的 coerceIn(0, pageCount - 1) 会因 min>max 直接抛异常。
+    // 三个调用方都自守了空列表，但契约应写在这里；状态类本身也已归一化（见 ChatDeckMotionState）。
+    if (pageCount <= 0) return
     var savedPage by rememberSaveable(groupId) { mutableIntStateOf(0) }
     val state = remember(groupId, pageCount, loop) {
         ChatDeckMotionState(savedPage.coerceIn(0, pageCount - 1), pageCount - 1, loop = loop)
@@ -195,17 +198,19 @@ internal fun ChatImageDeck(
         val tileWidth = preferredWidth
         val tileHeight = tileWidth / ChatDeckArtworkRatio
         val rearSlack = if (pageCount > 1) ChatDeckRearCardSlack else 0.dp
-        val pageSizes = artworkRatios?.let { ratios ->
-            remember(ratios, preferredWidth, maxArtworkHeight) {
-                ratios.map { ratio ->
-                    // 极端比例先钳到可排版区间：否则 6:1 以上的全景图高度只有几十 dp，
-                    // 会被后方卡片的露边压住（见 ChatDeckArtworkRatioMax 注释）。
-                    val safeRatio = ratio.coerceIn(ChatDeckArtworkRatioMin, ChatDeckArtworkRatioMax)
-                    val height = (preferredWidth / safeRatio).coerceAtMost(maxArtworkHeight)
-                    DpSize(height * safeRatio, height)
-                }
+        // remember 必须无条件执行：写在 artworkRatios?.let 里属于条件性 remember，
+        // nullability 翻转时后续 remember 槽位会整体错位。
+        val ratiosForSizing = artworkRatios.orEmpty()
+        val computedPageSizes = remember(ratiosForSizing, preferredWidth, maxArtworkHeight) {
+            ratiosForSizing.map { ratio ->
+                // 极端比例先钳到可排版区间：否则 6:1 以上的全景图高度只有几十 dp，
+                // 会被后方卡片的露边压住（见 ChatDeckArtworkRatioMax 注释）。
+                val safeRatio = ratio.coerceIn(ChatDeckArtworkRatioMin, ChatDeckArtworkRatioMax)
+                val height = (preferredWidth / safeRatio).coerceAtMost(maxArtworkHeight)
+                DpSize(height * safeRatio, height)
             }
         }
+        val pageSizes = if (artworkRatios != null) computedPageSizes else null
         fun currentTileSize(): DpSize {
             if (pageSizes == null) return DpSize(tileWidth, tileHeight)
             val position = state.sizingPosition
