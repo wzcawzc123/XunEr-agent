@@ -38,6 +38,9 @@
     <string name="image_search_konachan_unavailable">Konachan is unavailable in this build</string>
     <string name="image_search_konachan_empty">Konachan found nothing for this tag — try an English underscore tag</string>
     <string name="image_search_rating_unsupported">This source has no rating filter — Konachan is an all-ages mirror, so only general is accepted</string>
+    <string name="image_search_e621_failed">e621 is unreachable — this is a network error, not an empty tag</string>
+    <string name="image_search_e621_unavailable">e621 is unavailable in this build</string>
+    <string name="image_search_e621_empty">e621 found nothing for this tag — try an English underscore tag</string>
     <string name="image_search_invalid">The search parameters were rejected — check the keyword, the result count and the source value</string>
     <string name="image_search_web_failed">The web image source is unreachable — this is a network error, not an empty result</string>
     <string name="image_search_page_requires_source">A page number needs an explicit source — pass source=danbooru, source=booru or source=konachan</string>
