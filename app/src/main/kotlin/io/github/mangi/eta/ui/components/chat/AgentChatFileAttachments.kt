@@ -43,7 +43,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -91,6 +90,7 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.glass.Add
+import top.yukonga.miuix.kmp.icon.glass.CameraOutline
 import top.yukonga.miuix.kmp.icon.glass.Edit
 import top.yukonga.miuix.kmp.icon.glass.File
 import top.yukonga.miuix.kmp.icon.glass.FolderOutline
@@ -336,7 +336,7 @@ internal fun AgentAttachmentPickerButton(
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
         val optionIcons = remember {
             listOf(
-                Icons.Rounded.PhotoCamera,
+                MiuixIcons.Glass.CameraOutline,
                 MiuixIcons.Glass.ImageOutline,
                 MiuixIcons.Glass.File,
                 MiuixIcons.Glass.FolderOutline,

@@ -45,6 +45,31 @@ internal object EpornerSource : HavenSource {
     internal const val MAX_PAGE = 500
     private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
+    /**
+     * 会话级最小请求间隔。
+     *
+     * 对方 API 文档写明「没有固定配额，但危害服务的流量会被限制或封禁」，而我们此前完全
+     * 依赖「模型别滥调」——模型连续翻页时没有任何节流。这里自己先守住 1 秒间隔：
+     * 单次调用本来就要等网络，1 秒对用户无感，但能避免被判成有害流量。
+     */
+    private const val MIN_REQUEST_INTERVAL_MS = 1_000L
+    private val lastRequestAt = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** 距上次请求不足最小间隔就补足等待；被中断时按用户取消上抛。 */
+    private fun throttle() {
+        val last = lastRequestAt.get()
+        val wait = MIN_REQUEST_INTERVAL_MS - (System.currentTimeMillis() - last)
+        if (last != 0L && wait > 0) {
+            try {
+                Thread.sleep(wait)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw WebRequestException("WEB_CANCELLED", "影片检索已取消")
+            }
+        }
+        lastRequestAt.set(System.currentTimeMillis())
+    }
+
     /** 播放页路径白名单：只接受 `/embed/{字母数字 id}/`。 */
     private val playerPath = Regex("^/embed/[A-Za-z0-9]{6,20}/?$")
 
@@ -140,6 +165,7 @@ internal object EpornerSource : HavenSource {
     ): HavenSourceResult {
         val url = buildUrl(query, page, perPage)
             ?: return HavenSourceResult(status = HavenStatus.UNAVAILABLE)
+        throttle()
         val response = transport.get(url.toString(), MAX_RESPONSE_BYTES)
         if (response.status != 200) return HavenSourceResult(status = HavenStatus.FAILED)
         // 截断或终态主机跑偏（上游重定向）都归 unavailable：结构不可信，不能当 JSON 解析。

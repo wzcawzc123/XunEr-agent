@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.components.chat
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class ChatDeckMotionStateTest {
@@ -85,5 +86,29 @@ class ChatDeckMotionStateTest {
         s.startDrag()
         s.dragBy(-1.6f)   // 从 0 倒退越过 -1（循环语义下是第 4 页方向）
         assertEquals(2, ticks.size)   // -0.5 与 -1.5 两个边界
+    }
+
+    @Test
+    fun emptyDeckDoesNotCrash() {
+        // pageCount=0 → lastPage=-1：归一化前 coerceIn(0, -1) 会因 min>max 直接抛异常。
+        val s = state(0, -1)
+        assertEquals(0, s.pageAt(0))
+        assertEquals(0, s.pageAt(5))
+        assertEquals(0, s.settledPage)
+        assertFalse(s.looping)
+    }
+
+    @Test
+    fun emptyDeckIgnoresLoopRequest() {
+        val s = state(0, -1, loop = true)
+        assertFalse(s.looping)
+    }
+
+    @Test
+    fun outOfRangeInitialPageIsNormalized() {
+        val s = state(9, 2)
+        assertEquals(2, s.settledPage)
+        val negative = state(-3, 2)
+        assertEquals(0, negative.settledPage)
     }
 }
