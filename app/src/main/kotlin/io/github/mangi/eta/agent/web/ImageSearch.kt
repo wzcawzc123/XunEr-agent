@@ -28,6 +28,8 @@ internal data class ImageSearchResult(
     val danbooruStatus: String? = null,
     /** Konachan 状态：ok / empty / failed / unavailable。 */
     val konachanStatus: String? = null,
+    /** e621 状态：ok / empty / failed / unavailable。 */
+    val e621Status: String? = null,
     val notice: String? = null,
     val otherSourcesUrl: String? = null,
     /** command 预算裁剪后为 true：works 只保留前若干条。 */
@@ -108,6 +110,7 @@ internal data class ImageSearchWork(
         id.startsWith("safebooru:") -> ImageSearchSource.Safebooru
         id.startsWith("commons:") -> ImageSearchSource.Commons
         id.startsWith("konachan:") -> ImageSearchSource.Konachan
+        id.startsWith("e621:") -> ImageSearchSource.E621
         else -> ImageSearchSource.Pixiv
     }
 
@@ -127,7 +130,7 @@ internal data class ImageSearchWork(
 
 /** 图源标识。与 [ImageSearchWork.id] 的前缀一一对应。 */
 internal enum class ImageSearchSource {
-    Pixiv, Danbooru, Safebooru, Commons, Konachan,
+    Pixiv, Danbooru, Safebooru, Commons, Konachan, E621,
 }
 
 
@@ -275,6 +278,9 @@ internal object ImageSearch {
         konachanSearch = { tag, limit, page, variants ->
             KonachanSearch.search(transport, tag, limit, page, variants)
         },
+        e621Search = { tag, limit, page, rating, variants ->
+            E621Search.search(transport, tag, limit, page, rating, variants)
+        },
     )
 
     internal fun execute(
@@ -298,6 +304,11 @@ internal object ImageSearch {
          * 只在 source=konachan 时使用；它是独立分支，不参与 auto 与自动翻页状态机。
          */
         konachanSearch: ((String, Int, Int, Boolean) -> List<ImageSearchWork>)? = null,
+        /**
+         * e621 数据源（标签, 数量, 页码, 分级, 是否含变体）。默认 null = 该源不可用。
+         * 同样是独立分支：不进 auto（内容偏 furry），不碰自动翻页状态机。
+         */
+        e621Search: ((String, Int, Int, E621Search.Rating, Boolean) -> List<ImageSearchWork>)? = null,
     ): AgentModelClient.ToolResult {
         val raw = args.optString("query").trim()
         val source = args.optString("source", "auto")
@@ -329,7 +340,7 @@ internal object ImageSearch {
         val preferPixiv = !onlyBooru && !onlyDanbooru && !excluded && (explicitlyRequested || categoryMatch)
         val initial = ImageSearchResult(query.take(MAX_QUERY_LENGTH))
         if (!validQuery(query, MAX_QUERY_LENGTH) || limit !in 1..24 ||
-            source !in setOf("auto", "pixiv", "booru", "danbooru", "konachan", "web")
+            source !in setOf("auto", "pixiv", "booru", "danbooru", "konachan", "e621", "web")
         ) {
             return response(initial.copy(notice = "invalid"), ok = false)
         }
@@ -339,6 +350,12 @@ internal object ImageSearch {
         // 不传 page 就是第 1 页，不做跨调用去重（与影片检索同一口径）。
         if (source == KonachanSearch.TOOL_SOURCE) {
             return executeKonachan(args, query, initial, konachanSearch)
+        }
+        // ── e621：独立源 ──────────────────────────────────────────────────
+        // 同样不进 auto（内容偏 furry）、不碰自动翻页状态机；默认强制全年龄，
+        // 因为 e621 默认查询就会返回 explicit。
+        if (source == E621Search.TOOL_SOURCE) {
+            return executeE621(args, query, initial, e621Search)
         }
         // ── 显式页码（手动分页）──────────────────────────────────────────────
         // 不传 page 时整段跳过，下面的自动翻页（nextPage / nextOffset / seenIds）一个字节都不动。
@@ -704,6 +721,58 @@ internal object ImageSearch {
     }
 
     /**
+     * e621 分支：与 Konachan 同样的「显式页码」语义，但**分级是真实可用的**
+     * （e621 三档都有内容，默认强制 [E621Search.Rating.Safe]）。
+     */
+    private fun executeE621(
+        args: JSONObject,
+        query: String,
+        initial: ImageSearchResult,
+        e621Search: ((String, Int, Int, E621Search.Rating, Boolean) -> List<ImageSearchWork>)?,
+    ): AgentModelClient.ToolResult {
+        val explicitPage = args.has("page")
+        val page = if (explicitPage) args.optInt("page", 0) else 1
+        if (explicitPage && page !in 1..MAX_EXPLICIT_PAGE) {
+            return response(initial.copy(notice = "page_out_of_range"), ok = false, page = page)
+        }
+        val search = e621Search ?: return response(
+            initial.copy(notice = "e621_unavailable", e621Status = "unavailable"),
+            ok = false,
+            page = page.takeIf { explicitPage },
+        )
+        val tag = args.optString("booru_query").trim().takeIf { validQuery(it, MAX_QUERY_LENGTH) } ?: query
+        val includeVariants = args.optBoolean("variants", false)
+        val rating = E621Search.Rating.parse(args.optString("rating"))
+        val limit = if (explicitPage) E621Search.PAGE_SIZE else args.optInt("max_results", E621Search.MAX_POSTS)
+        var works = emptyList<ImageSearchWork>()
+        var failed = false
+        try {
+            works = search(tag, limit, page, rating, includeVariants).take(limit)
+        } catch (failure: WebRequestException) {
+            if (failure.code == "WEB_CANCELLED") throw failure
+            failed = true
+        } catch (_: JSONException) {
+            failed = true
+        }
+        val status = when {
+            works.isNotEmpty() -> "ok"
+            failed -> "failed"
+            else -> "empty"
+        }
+        val notice = when {
+            failed -> "e621_failed"
+            works.isNotEmpty() -> null
+            page > 1 -> "page_out_of_range"
+            else -> "e621_empty"
+        }
+        return response(
+            initial.copy(works = works, e621Status = status, notice = notice),
+            ok = !failed,
+            page = page.takeIf { explicitPage },
+        )
+    }
+
+    /**
      * 显式页码：只取指定页，完全不碰自动翻页状态。
      *
      * 三个源的实测行为（2026-12-07，设备上打真实 API）决定了这里的分支：
@@ -926,6 +995,7 @@ internal object ImageSearch {
         id.startsWith("danbooru:") -> "Danbooru"
         id.startsWith("commons:") -> "Wikimedia Commons"
         id.startsWith("konachan:") -> "Konachan"
+        id.startsWith("e621:") -> "e621"
         else -> "Pixiv"
     }
 
@@ -939,6 +1009,7 @@ internal object ImageSearch {
             .put("booru_status", result.booruStatus ?: JSONObject.NULL)
             .put("danbooru_status", result.danbooruStatus ?: JSONObject.NULL)
             .put("konachan_status", result.konachanStatus ?: JSONObject.NULL)
+            .put("e621_status", result.e621Status ?: JSONObject.NULL)
             .put("count", result.works.size)
             .put("works", JSONArray().apply {
                 result.works.forEach { item ->

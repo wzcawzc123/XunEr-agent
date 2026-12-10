@@ -38,6 +38,9 @@
     <string name="image_search_konachan_unavailable">当前版本没有接入 Konachan</string>
     <string name="image_search_konachan_empty">Konachan 没有这个词的结果，试试英文下划线标签</string>
     <string name="image_search_rating_unsupported">这个图源没有分级过滤——Konachan 是全年龄镜像，只接受 general</string>
+    <string name="image_search_e621_failed">e621 连不上——这是网络问题，不是这个词没图</string>
+    <string name="image_search_e621_unavailable">当前版本没有接入 e621</string>
+    <string name="image_search_e621_empty">e621 没有这个词的结果，试试英文下划线标签</string>
     <string name="image_search_invalid">搜索参数不合法——检查关键词、返回数量和 source 取值</string>
     <string name="image_search_web_failed">网页图源连不上——这是网络问题，不是没有结果</string>
     <string name="image_search_page_requires_source">指定页码必须同时指定图源——请传 source=danbooru、source=booru 或 source=konachan</string>
