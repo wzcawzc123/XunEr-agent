@@ -323,6 +323,11 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 "CREATE INDEX IF NOT EXISTS index_subagent_sessions_updated_at " +
                     "ON subagent_sessions(updated_at)"
             )
+            // 上游 MIGRATION_35_36 末尾会建这两个触发器；收敛器替代了那条逐级迁移，
+            // 只建表和索引会漏掉触发器——迁移测试实测「删除会话后子智能体会话未被清理」。
+            // createSubagentCleanup 内部有 hasTable 判断，重复调用安全。
+            createTextChunkCleanup(this)
+            createSubagentCleanup(this)
         }
 
         internal fun upgradeSchemaToLatest(from: Int): Migration =
