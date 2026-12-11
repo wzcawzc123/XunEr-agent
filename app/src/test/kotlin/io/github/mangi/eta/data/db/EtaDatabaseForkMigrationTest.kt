@@ -128,6 +128,50 @@ class EtaDatabaseForkMigrationTest {
     }
 
     /**
+     * 6.0.0 已发布版本（38）→ 本版（39）：必须补建 `subagent_sessions`。
+     *
+     * 复现 6.1.0 的严重 bug：引入了上游 35→36 的 `subagent_sessions` 表，但 SCHEMA_VERSION
+     * 仍是 38，Room 认为无需迁移、Entity 却多了表 → 打开即 schema 校验失败、DAO 无法实例化
+     * （平板实测：装 6.0.0 后升 6.1.0 一点就闪退）。
+     *
+     * 现有用例只覆盖「很老的版本 → 最新」，**没有覆盖「上一版已发布版本 → 最新」**，所以那条
+     * 路径漏掉了。这里把库伪装成 38 且删掉 `subagent_sessions`，重新打开必须能迁移成功。
+     */
+    @Test
+    fun upgradingFromReleased38CreatesSubagentSessionsTable() = runBlocking(Dispatchers.IO) {
+        val db = EtaDatabase.get(context).openHelper.writableDatabase
+        db.execSQL(
+            "INSERT INTO conversations " +
+                "(id, title, thinking_enabled, history_json, applied_runtime_run_ids_json, created_at, updated_at) " +
+                "VALUES ('conv-38', '六点零的会话', 0, '[]', '[]', 500, 600)",
+        )
+        // 6.0.0 的库里没有这张表，连同它的索引与触发器一起抹掉
+        db.execSQL("DROP TRIGGER IF EXISTS conversations_subagent_cleanup")
+        db.execSQL("DROP TRIGGER IF EXISTS subagent_sessions_text_cleanup")
+        db.execSQL("DROP TABLE IF EXISTS subagent_sessions")
+        EtaDatabase.closeForTests()
+        setUserVersion(38)
+
+        // 6.1.0 会在这一步抛异常（Cannot create an instance of class …）
+        val reopened = EtaDatabase.get(context)
+        reopened.openHelper.readableDatabase.query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'subagent_sessions'",
+        ).use { assertTrue("38→39 迁移未补建 subagent_sessions", it.moveToFirst()) }
+
+        // 老数据必须还在
+        reopened.openHelper.readableDatabase.query(
+            "SELECT title FROM conversations WHERE id = 'conv-38'",
+        ).use {
+            assertTrue("迁移后会话丢失", it.moveToFirst())
+            assertEquals("六点零的会话", it.getString(0))
+        }
+        assertEquals(
+            EtaDatabase.SCHEMA_VERSION,
+            reopened.openHelper.readableDatabase.version,
+        )
+    }
+
+    /**
      * 守卫：每个已发布过的 schema 版本都必须有迁移入口。
      *
      * 漏掉任一个，Room 在覆盖安装时会走 `fallbackToDestructiveMigration` **静默清库**——
