@@ -62,6 +62,9 @@ class AgentWorkStepsTest {
         assertEquals("subagent", group.toolName)
         assertEquals(listOf("s1", "s2"), group.calls.map { it.id })
         assertTrue(group.running)
+    }
+
+    @Test
     fun workImagesFoldIntoGroupsWhileDisplayedImagesStayIndividual() {
         val payload = ImageDisplayPayload(
             source = "read_images",

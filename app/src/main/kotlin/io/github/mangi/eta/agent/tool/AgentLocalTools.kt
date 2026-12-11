@@ -138,6 +138,8 @@ internal class AgentLocalTools(
 
     private val browserSessionRef = lazy {
         browserSessionProvider?.invoke() ?: browserSession ?: AgentBrowserSession()
+    }
+
     /** schema 无关的参数体检器：畸形 JSON / 脱敏重放 / XML 粘包残渣的运行时拦截。 */
     private val argumentGuard = AgentToolCallValidator(JSONArray())
 

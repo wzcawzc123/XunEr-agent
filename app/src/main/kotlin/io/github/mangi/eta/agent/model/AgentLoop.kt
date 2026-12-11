@@ -199,7 +199,6 @@ internal class AgentLoop(
             synchronized(toolBatchLock) {
                 lastBalancedMessageEnd = messages.size
             }
-            val requestMessages = AssistantScreenContextProjection.project(
             var requestMessages = AssistantScreenContextProjection.project(
                 roleplayContext?.projectMessages(messages) ?: messages.toList(),
             )
