@@ -52,7 +52,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
          * 上游 1f9164bf=35（projects 表 + provider_models 四个覆盖列）。
          * 同一号码在不同血统含义不同，且上游会抢占号码（3.4.2 占了 24/25、3.4.3 占了 26、3.4.4 占了 27）。
          */
-        internal const val SCHEMA_VERSION = 38
+        internal const val SCHEMA_VERSION = 39
 
         @Volatile
         private var instance: EtaDatabase? = null
@@ -333,21 +333,25 @@ internal abstract class EtaDatabase : RoomDatabase() {
         internal fun upgradeSchemaToLatest(from: Int): Migration =
             Migration(from, SCHEMA_VERSION) { database -> database.convergeToCurrentSchema() }
 
-        internal val MIGRATION_23_38 = upgradeSchemaToLatest(23)
-        internal val MIGRATION_24_38 = upgradeSchemaToLatest(24)
-        internal val MIGRATION_25_38 = upgradeSchemaToLatest(25)
-        internal val MIGRATION_26_38 = upgradeSchemaToLatest(26)
-        internal val MIGRATION_27_38 = upgradeSchemaToLatest(27)
-        internal val MIGRATION_28_38 = upgradeSchemaToLatest(28)
-        internal val MIGRATION_29_38 = upgradeSchemaToLatest(29)
-        internal val MIGRATION_30_38 = upgradeSchemaToLatest(30)
-        internal val MIGRATION_31_38 = upgradeSchemaToLatest(31)
-        internal val MIGRATION_32_38 = upgradeSchemaToLatest(32)
-        internal val MIGRATION_33_38 = upgradeSchemaToLatest(33)
-        internal val MIGRATION_34_38 = upgradeSchemaToLatest(34)
-        internal val MIGRATION_35_38 = upgradeSchemaToLatest(35)
-        internal val MIGRATION_36_38 = upgradeSchemaToLatest(36)
-        internal val MIGRATION_37_38 = upgradeSchemaToLatest(37)
+        internal val MIGRATION_23_39 = upgradeSchemaToLatest(23)
+        internal val MIGRATION_24_39 = upgradeSchemaToLatest(24)
+        internal val MIGRATION_25_39 = upgradeSchemaToLatest(25)
+        internal val MIGRATION_26_39 = upgradeSchemaToLatest(26)
+        internal val MIGRATION_27_39 = upgradeSchemaToLatest(27)
+        internal val MIGRATION_28_39 = upgradeSchemaToLatest(28)
+        internal val MIGRATION_29_39 = upgradeSchemaToLatest(29)
+        internal val MIGRATION_30_39 = upgradeSchemaToLatest(30)
+        internal val MIGRATION_31_39 = upgradeSchemaToLatest(31)
+        internal val MIGRATION_32_39 = upgradeSchemaToLatest(32)
+        internal val MIGRATION_33_39 = upgradeSchemaToLatest(33)
+        internal val MIGRATION_34_39 = upgradeSchemaToLatest(34)
+        internal val MIGRATION_35_39 = upgradeSchemaToLatest(35)
+        internal val MIGRATION_36_39 = upgradeSchemaToLatest(36)
+        internal val MIGRATION_37_39 = upgradeSchemaToLatest(37)
+        // 6.0.0 已发过 SCHEMA_VERSION=38 的包，但当时没有 subagent_sessions 表（上游 35→36 新增）。
+        // 版本号相同 Room 不会跑迁移，Entity 却多了表 → 打开即 schema 校验失败、DAO 无法实例化
+        // （平板实测：装 6.0.0 后升 6.1.0 一点就闪退）。故 38→39 专门给这批用户补表。
+        internal val MIGRATION_38_39 = upgradeSchemaToLatest(38)
 
         /**
          * 全部迁移（单一来源）。
@@ -366,10 +370,10 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
                 MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
                 MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
-                MIGRATION_23_38, MIGRATION_24_38, MIGRATION_25_38, MIGRATION_26_38,
-                MIGRATION_27_38, MIGRATION_28_38, MIGRATION_29_38, MIGRATION_30_38,
-                MIGRATION_31_38, MIGRATION_32_38, MIGRATION_33_38, MIGRATION_34_38,
-                MIGRATION_35_38, MIGRATION_36_38, MIGRATION_37_38,
+                MIGRATION_23_39, MIGRATION_24_39, MIGRATION_25_39, MIGRATION_26_39,
+                MIGRATION_27_39, MIGRATION_28_39, MIGRATION_29_39, MIGRATION_30_39,
+                MIGRATION_31_39, MIGRATION_32_39, MIGRATION_33_39, MIGRATION_34_39,
+                MIGRATION_35_39, MIGRATION_36_39, MIGRATION_37_39, MIGRATION_38_39,
             )
         }
 
