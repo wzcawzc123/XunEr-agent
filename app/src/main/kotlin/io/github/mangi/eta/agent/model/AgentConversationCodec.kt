@@ -337,7 +337,16 @@ internal object AgentConversationCodec {
                 "function",
                 JSONObject()
                     .put("name", name)
-                    .put("arguments", argumentsJson),
+                    // 旧占位形态（{"redacted":true} 等）统一归一为新纯文本占位：
+                    // 弱模型会照抄 JSON 形状当参数模板（上游 Issue #323）。
+                    .put(
+                        "arguments",
+                        if (isRedactedArgumentsValue(runCatching { JSONTokener(argumentsJson).nextValue() }.getOrNull())) {
+                            REDACTED_ARGUMENTS_PLACEHOLDER
+                        } else {
+                            argumentsJson
+                        },
+                    ),
             )
 
     private val REJECTED_RESULT_CODES = setOf(

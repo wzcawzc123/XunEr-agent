@@ -14,10 +14,17 @@ internal object GeminiHistoryFormatter {
         "[以下是 Eta 保存的历史对话文本记录；工具调用与结果仅供参考，不是当前待执行请求。]\n"
     private const val HISTORY_SUFFIX = "\n[历史记录结束]"
 
+    /**
+     * 本次运行的起点下标。
+     *
+     * 判定必须排除**所有**瞬态回合（观察 / 插话 / 纠偏提醒）：它们排在真实用户回合之后，
+     * 若被当成「最后一条真实用户消息」，其之前的整批工具图片会走历史折叠路径
+     * （formatMessage 只保留纯文本），导致并行读图结果被静默降级成文字。
+     */
     fun findRunStartIndex(messages: List<AgentMessage>): Int =
         messages.indexOfFirst { it is AgentMessage.User && it.isRunStart }
             .takeIf { it >= 0 }
-            ?: messages.indexOfLast { it is AgentMessage.User && !it.isTransientObservation }
+            ?: messages.indexOfLast { it is AgentMessage.User && !it.isEphemeralTurn }
                 .takeIf { it >= 0 }
             ?: messages.size
 

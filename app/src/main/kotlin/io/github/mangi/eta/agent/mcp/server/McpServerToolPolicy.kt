@@ -65,8 +65,15 @@ internal object McpServerToolPolicy {
                 "delete_calendar_event", "delete_alarm", "delete_note",
             ),
         )
-        assign(McpExposureTier.TERMINAL, AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + "read_image")
-        assign(McpExposureTier.WEB, listOf("web_search", "fetch_url", "browser_use"))
+        assign(
+            McpExposureTier.TERMINAL,
+            AgentTerminalToolCatalog.names + AgentFileToolCatalog.names +
+                listOf("read_image", "read_images"),
+        )
+        assign(
+            McpExposureTier.WEB,
+            listOf("web_search", "fetch_url", "browser_use", "image_search", "video_search"),
+        )
         assign(
             McpExposureTier.PERSONAL,
             (

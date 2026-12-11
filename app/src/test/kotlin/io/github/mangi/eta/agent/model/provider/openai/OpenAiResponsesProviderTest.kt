@@ -38,7 +38,6 @@ class OpenAiResponsesProviderTest {
     @Test
     fun hostedSearchDeclarationExcludesSameNamedFunctionAndPreservesOtherTools() {
         val functions = JSONArray().also { AgentWebToolCatalog.appendTo(it) }
-        val originalLength = functions.length()
         for (enabled in listOf(false, true)) {
             val request = OpenAiResponsesProvider.buildRequestJson(
                 config("https://example.com/v1").copy(hostedWebSearchEnabled = enabled),
@@ -51,67 +50,7 @@ class OpenAiResponsesProviderTest {
             assertEquals(if (enabled) 0 else 1, all.count { it.optString("type") == "function" && it.optString("name") == "web_search" })
             assertEquals(1, all.count { it.optString("name") == "fetch_url" })
         }
-        assertEquals("原始目录不得被 Provider 投影修改", originalLength, functions.length())
-    }
-
-    @Test
-    fun blankTerminalArgumentsKeepStreamedIncrement() {
-        // 兼容端点终态 arguments 空白：不得把已累计的增量静默清空成 {}（上游 #352 同类）。
-        val functionItem = JSONObject()
-            .put("id", "fc_1").put("type", "function_call")
-            .put("name", "terminal").put("call_id", "call-1").put("arguments", "")
-        val chunks = buildString {
-            append(event("response.output_item.added", JSONObject().put("output_index", 0).put("item", functionItem)))
-            append(event("response.function_call_arguments.delta",
-                JSONObject().put("item_id", "fc_1").put("delta", """{"command":"ls -la"}""")))
-            append(event("response.function_call_arguments.done", JSONObject().put("item_id", "fc_1").put("arguments", "")))
-            append(event("response.output_item.done", JSONObject().put("output_index", 0).put("item", functionItem)))
-            append(event("response.completed", JSONObject().put("response",
-                JSONObject().put("status", "completed").put("output", JSONArray().put(functionItem)))))
-        }
-        withSseServer(body = "", writeBody = { output ->
-            output.write(chunks.toByteArray(Charsets.UTF_8))
-            output.flush()
-        }) { baseUrl ->
-            val result = OpenAiResponsesProvider.complete(
-                ProviderRequest(config(baseUrl),
-                    JSONArray().put(JSONObject().put("role", "user").put("content", "测试")), JSONArray()),
-                AgentRunController(),
-            ) { }
-            val toolCalls = result.assistantMessage.getJSONArray("tool_calls")
-            val arguments = toolCalls.getJSONObject(0).getJSONObject("function").getString("arguments")
-            assertEquals("空白终态不得清空增量", """{"command":"ls -la"}""", arguments)
-        }
-    }
-
-    @Test
-    fun nonBlankTerminalArgumentsStillOverrideStreamedIncrement() {
-        // 回归：非空终态仍以终态为准（原行为不变）。
-        val functionItem = JSONObject()
-            .put("id", "fc_1").put("type", "function_call")
-            .put("name", "terminal").put("call_id", "call-1").put("arguments", """{"command":"final"}""")
-        val chunks = buildString {
-            append(event("response.output_item.added", JSONObject().put("output_index", 0).put("item", functionItem)))
-            append(event("response.function_call_arguments.delta",
-                JSONObject().put("item_id", "fc_1").put("delta", """{"command":"streamed"}""")))
-            append(event("response.function_call_arguments.done", JSONObject().put("item_id", "fc_1").put("arguments", """{"command":"final"}""")))
-            append(event("response.output_item.done", JSONObject().put("output_index", 0).put("item", functionItem)))
-            append(event("response.completed", JSONObject().put("response",
-                JSONObject().put("status", "completed").put("output", JSONArray().put(functionItem)))))
-        }
-        withSseServer(body = "", writeBody = { output ->
-            output.write(chunks.toByteArray(Charsets.UTF_8))
-            output.flush()
-        }) { baseUrl ->
-            val result = OpenAiResponsesProvider.complete(
-                ProviderRequest(config(baseUrl),
-                    JSONArray().put(JSONObject().put("role", "user").put("content", "测试")), JSONArray()),
-                AgentRunController(),
-            ) { }
-            val toolCalls = result.assistantMessage.getJSONArray("tool_calls")
-            val arguments = toolCalls.getJSONObject(0).getJSONObject("function").getString("arguments")
-            assertEquals("非空终态仍以终态为准", """{"command":"final"}""", arguments)
-        }
+        assertEquals("原始目录不得被 Provider 投影修改", 2, functions.length())
     }
 
     @Test

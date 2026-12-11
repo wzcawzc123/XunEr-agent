@@ -60,7 +60,19 @@ internal object AgentPromptBuilder {
             ),
         )
         AgentConversationCodec.pruneSensitiveToolCalls(history).forEach { item ->
-            runCatching { AgentConversationCodec.toAgentMessage(item) }
+            // 主请求装配防线：摘要任务的提问绝不进主请求——带标记的直接跳过；
+            // 标记在序列化往返中丢失后按正文识别（真机存量数据就是无标记形态）。
+            if (item.role == "user" && AgentContextSummarizer.isCompactionPromptContent(item.content)) {
+                return@forEach
+            }
+            // 存量污染归档卡（摘要正文尾部带着指令回声）进请求前就地净化，
+            // 让旧会话无需迁移也不再把「摘要任务」带给主模型。
+            val sanitized = if (item.contextSummary) {
+                item.copy(content = AgentContextSummarizer.stripCompactionPromptEcho(item.content))
+            } else {
+                item
+            }
+            runCatching { AgentConversationCodec.toAgentMessage(sanitized) }
                 .getOrNull()
                 ?.let(::add)
         }

@@ -121,7 +121,9 @@ internal class AgentContextSummarizer(
             }
             throw invalidSummary()
         }
-        val summary = response.assistantMessage.textContent.trim()
+        // 摘要出口卫生：个别模型会把请求末尾的任务指令原文（或只抄一半）回显进摘要正文，
+        // 被污染的归档卡随 history 进入下一轮主请求后，主模型会把这段指令当成现行任务作答。
+        val summary = stripCompactionPromptEcho(response.assistantMessage.textContent.trim())
         if (summary.isBlank() || summary == "null" || summary.length > MAX_SUMMARY_CHARS) {
             throw invalidSummary()
         }

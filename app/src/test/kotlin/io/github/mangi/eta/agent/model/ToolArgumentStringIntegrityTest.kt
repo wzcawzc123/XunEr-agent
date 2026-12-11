@@ -18,11 +18,11 @@ class ToolArgumentStringIntegrityTest {
 
     private fun roundTripField(name: String, key: String, value: String): String {
         val arguments = JSONObject().put(key, value)
-        val message = JSONObject().put("tool_calls", JSONArray().put(
+        val callsJson = JSONArray().put(
             JSONObject().put("id", "c1").put("type", "function")
                 .put("function", JSONObject().put("name", name).put("arguments", arguments.toString())),
-        ))
-        val call = AgentConversationCodec.parseToolCalls(message).single()
+        ).toString()
+        val call = AgentConversationCodec.parseToolCallsJson(callsJson).single()
         return JSONObject(call.argumentsJson).getString(key)
     }
 
@@ -70,7 +70,7 @@ class ToolArgumentStringIntegrityTest {
             JSONObject().put("id", "c1").put("type", "function")
                 .put("function", JSONObject().put("name", "device_status").put("arguments", "{}")),
         ))
-        val call = AgentConversationCodec.parseToolCalls(message).single()
+        val call = AgentConversationCodec.parseToolCallsJson(message.getJSONArray("tool_calls").toString()).single()
         val parsed = JSONObject(call.argumentsJson)
         assertEquals(0, parsed.length())
         assertTrue("空对象不是脱敏占位", !AgentConversationCodec.isRedactedArgumentsValue(parsed))
