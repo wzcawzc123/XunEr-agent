@@ -438,6 +438,24 @@ internal abstract class EtaDatabase : RoomDatabase() {
             )
         }
 
+        // 上游 3dc41f20 新增：删除会话时联动清理子智能体会话（回调与迁移都会调用）。
+        // 冲突解决时取 fork 侧丢掉了定义，调用处仍保留，故补回。
+        private fun createSubagentCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+            if (!hasTable(database, "subagent_sessions")) return
+            database.execSQL(
+                "CREATE TRIGGER IF NOT EXISTS conversations_subagent_cleanup AFTER DELETE ON conversations " +
+                    "BEGIN DELETE FROM subagent_sessions WHERE conversation_id = OLD.id OR session_scope_key = OLD.id; END"
+            )
+        }
+
+        // 上游 3dc41f20 新增：createTextChunkCleanup 用它判断表是否存在（覆盖旧版本库缺表的情况）。
+        // 冲突解决时取 fork 侧丢掉了这个定义，调用处仍保留，故补回。
+        private fun hasTable(database: androidx.sqlite.db.SupportSQLiteDatabase, name: String): Boolean =
+            database.query(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                arrayOf(name),
+            ).use { it.moveToFirst() }
+
         private fun createTextChunkCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
             mapOf("runtime_results" to "run_id", "runtime_archive_runs" to "archive_run_id",
                 "runtime_inflight_runs" to "run_id", "conversation_context_checkpoints" to "conversation_id",
