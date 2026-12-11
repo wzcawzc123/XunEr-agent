@@ -148,6 +148,13 @@ android {
     }
 }
 
+ksp {
+    // Room schema 导出：让每次 schema 变化都留下可对比的 JSON，
+    // 配合 CI 检查「schema 变了但 SCHEMA_VERSION 没变」——6.0.0→6.1.0 闪退就是漏了这个。
+    arg("room.schemaLocation", "$projectDir/schemas")
+    arg("room.generateKotlin", "true")
+}
+
 androidComponents {
     onVariants { variant ->
         // 文件名只取 versionName：构建类型标记与 CI 构建元数据都由 versionNameSuffix 带出

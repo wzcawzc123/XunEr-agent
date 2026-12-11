@@ -27,9 +27,30 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          # 需要上一提交才能判断「schema JSON 被改写但版本号没变」
+          fetch-depth: 2
 
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
+
+      - name: 检查 schema 变更必须伴随版本号变更
+        # Room 把 schema 按 <version>.json 导出。Entity 变了而 SCHEMA_VERSION 没升时，
+        # Room 会**覆盖写**已有的同名 JSON——老用户覆盖安装时 Room 认为无需迁移、
+        # Entity 却多了表/列，打开即闪退（6.0.0→6.1.0 实测）。
+        # 新增 JSON（版本号升了）是正常的，只有「改写已有 JSON」才要拦。
+        run: |
+          if [ ! -d app/schemas ]; then
+            echo "app/schemas 尚未提交，跳过（首次启用 exportSchema）"
+            exit 0
+          fi
+          modified=$(git diff --name-only --diff-filter=M HEAD~1 -- app/schemas/ || true)
+          if [ -n "$modified" ]; then
+            echo "::error::已有 schema JSON 被改写，说明 Entity 变了但 SCHEMA_VERSION 没升："
+            echo "$modified"
+            echo "老用户覆盖安装会闪退。请升 SCHEMA_VERSION 并补一条 MIGRATION_<旧>_<新>。"
+            exit 1
+          fi
+          echo "schema JSON 无改写，版本号与结构一致"
 
       - name: Lint 与单元测试
         run: >-
@@ -37,13 +58,14 @@ jobs:
           :app:lintDebug :app:testDebugUnitTest
 
       - name: 上传检查报告
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: verify-reports
           path: |
             app/build/reports/
             app/build/test-results/
+            app/schemas/
           if-no-files-found: ignore
           retention-days: 7
 

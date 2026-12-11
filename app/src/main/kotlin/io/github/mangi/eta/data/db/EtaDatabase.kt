@@ -31,7 +31,9 @@ import androidx.room.migration.Migration
         SubagentSessionEntity::class,
     ],
     version = EtaDatabase.SCHEMA_VERSION,
-    exportSchema = false,
+    // 导出 schema JSON 到 app/schemas/（ksp 的 room.schemaLocation 配置），
+    // 供 CI 检查「schema 变了必须升 SCHEMA_VERSION」，也让迁移测试能按版本取历史 schema。
+    exportSchema = true,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao
