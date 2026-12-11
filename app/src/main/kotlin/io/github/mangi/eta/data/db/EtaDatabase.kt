@@ -185,6 +185,9 @@ internal abstract class EtaDatabase : RoomDatabase() {
             execSQL("DROP TABLE IF EXISTS conversation_plans")
             addColumnIfMissing("model_providers", "auth_mode", "TEXT NOT NULL DEFAULT 'api_key'")
             addColumnIfMissing("conversations", "is_pinned", "INTEGER NOT NULL DEFAULT 0")
+            // 上游 32：会话所属项目（可空）。
+            addColumnIfMissing("conversations", "project_id", "TEXT")
+            execSQL("CREATE INDEX IF NOT EXISTS index_conversations_project_id ON conversations (project_id)")
             addColumnIfMissing("conversation_messages", "step_count", "INTEGER")
             addColumnIfMissing("conversation_messages", "llm_ms", "INTEGER")
             addColumnIfMissing("conversation_messages", "tool_ms", "INTEGER")
