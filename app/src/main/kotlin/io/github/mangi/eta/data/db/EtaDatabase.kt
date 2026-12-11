@@ -317,6 +317,12 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 "CREATE INDEX IF NOT EXISTS index_subagent_sessions_conversation_id " +
                     "ON subagent_sessions(conversation_id)"
             )
+            // Entity 声明了三个索引，缺一个 Room 校验就会失败（迁移测试实测报
+            // IllegalStateException at RoomConnectionManager）。前两个补完时漏了这个。
+            execSQL(
+                "CREATE INDEX IF NOT EXISTS index_subagent_sessions_updated_at " +
+                    "ON subagent_sessions(updated_at)"
+            )
         }
 
         internal fun upgradeSchemaToLatest(from: Int): Migration =

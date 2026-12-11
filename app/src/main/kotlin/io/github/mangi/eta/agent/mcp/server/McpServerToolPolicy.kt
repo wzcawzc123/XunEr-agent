@@ -65,8 +65,18 @@ internal object McpServerToolPolicy {
                 "delete_calendar_event", "delete_alarm", "delete_note",
             ),
         )
-        assign(McpExposureTier.TERMINAL, AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + "read_image")
-        assign(McpExposureTier.WEB, listOf("web_search", "fetch_url", "browser_use"))
+        // read_images 与 read_image 同级：同样是「读本机任意路径的图片」（Root 可达），
+        // 本质是文件访问而非网络能力，故归 TERMINAL 而非 WEB。
+        assign(
+            McpExposureTier.TERMINAL,
+            AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + "read_image" + "read_images",
+        )
+        // image_search / video_search 与 web_search 同类：联网检索公开内容，归 WEB。
+        // 两者都默认关闭（WEB 级 defaultEnabled=false），用户要开放需自己去设置里开。
+        assign(
+            McpExposureTier.WEB,
+            listOf("web_search", "fetch_url", "browser_use", "image_search", "video_search"),
+        )
         assign(
             McpExposureTier.PERSONAL,
             (
