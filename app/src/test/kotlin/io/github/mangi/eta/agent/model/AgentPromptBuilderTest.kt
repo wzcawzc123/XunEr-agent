@@ -170,8 +170,10 @@ class AgentPromptBuilderTest {
         assertTrue(messages.systemContents().any { it.contains("不用整句粗体冒充标题") })
         assertTrue(messages.systemContents().any { it.contains("表格前后留空行") })
         assertTrue((messages[2] as AgentMessage.System).content.contains("只需 command"))
-        assertTrue((messages[2] as AgentMessage.System).content.contains("同一轮最多读取 3 张"))
+        assertTrue((messages[2] as AgentMessage.System).content.contains("读取图片内容调用 read_image"))
         assertTrue((messages[2] as AgentMessage.System).content.contains("多张图片后再继续"))
+        // 不得承诺代码里不存在的按轮计数上限（AgentLoop 不统计每轮读图次数）。
+        assertFalse((messages[2] as AgentMessage.System).content.contains("同一轮最多读取 3 张"))
         assertTrue((messages[3] as AgentMessage.System).content.contains("可调用 subagent 派发子智能体"))
         assertFalse(messages.systemContents().any { it.contains("网页浏览、读取") })
         assertEquals("旧问题", (messages[4] as AgentMessage.User).plainText())

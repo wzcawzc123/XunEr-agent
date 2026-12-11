@@ -166,7 +166,7 @@ internal object AgentPromptBuilder {
                     "对同一个文件夹操作时，按当前步骤所需能力切换 environment 并使用该环境对应的路径（例如在 linux 下用 git/python/node/apktool 处理该目录中的文件，需要调用 pm/am 等 Android 系统能力时直接切回 android 用对应宿主路径操作同一文件）。" +
                     "ready=true 仅表示基础 rootfs 已安装；curl、git、jq、rg、fd、sqlite3、wget、ps 等常用工具是否已装看 common_tools，python、node、ssh、apk_analysis 等可选组件看 profiles；ready=false 时若任务依赖 Linux 开发环境，提示用户在设置中安装，不要退回 android 硬跑不存在的开发命令。" +
                     "分析 APK 使用 Linux 环境的 APK 分析工具；未安装时提示用户在设置中安装，当前 apktool 不支持回编译。" +
-                    "读取图片内容调用 read_image；同一轮最多读取 3 张，可一次观察多张图片后再继续。" +
+                    "读取图片内容调用 read_image，可一次观察多张图片后再继续；需要对比或交付多张时改用 read_images。" +
                     "读图时用 show_to_user 决定要不要把图放进对话：判断依据是用户这一轮实际要什么——" +
                     "要图、要看结果、要交付物就传 true；只是你自己核对、比对、记录中间步骤就传 false。" +
                     "依据是用户要什么，不是图从哪来：自己生成的图不因为「是我生成的」就发。" +

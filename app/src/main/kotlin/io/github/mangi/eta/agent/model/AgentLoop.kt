@@ -424,9 +424,11 @@ internal class AgentLoop(
                 }
                 publishTranscript()
                 // 静默返回空正文会让用户以为「点了没反应」；给一句解释，进度仍完整保留。
-                onEvent(AgentEvent.RunFinished(round = round, contentChars = EMPTY_ROUND_FALLBACK.length))
+                // 结束原因一并带上：没有它，排查「模型为什么没出正文」只能看到固定文案。
+                val fallback = emptyRoundFallback(assistantMessage.rawStopReason)
+                onEvent(AgentEvent.RunFinished(round = round, contentChars = fallback.length))
                 return Result(
-                    content = EMPTY_ROUND_FALLBACK,
+                    content = fallback,
                     reasoningContent = reasoningSnapshot(),
                     sensitiveToolCallIds = sensitiveToolCallIds.toSet(),
                 )
@@ -898,6 +900,19 @@ internal class AgentLoop(
                 )
             )
         }
+    }
+
+    /**
+     * 空回合兜底文案。
+     *
+     * 上游在同一路径上会报出 `rawStopReason`（`max_tokens` / `content_filter` 等），fork 早期把
+     * 它丢了，只留固定文案——用户排查「模型为什么没出正文」时拿不到线索。这里补回。
+     *
+     * 拿不到结束原因时**逐字退回** [EMPTY_ROUND_FALLBACK]，不改变原有行为。
+     */
+    private fun emptyRoundFallback(rawStopReason: String): String {
+        val reason = rawStopReason.takeIf { it.isNotBlank() } ?: return EMPTY_ROUND_FALLBACK
+        return "$EMPTY_ROUND_FALLBACK\n\n（服务商结束原因：$reason）"
     }
 
     private fun clearPendingToolImages() {

@@ -11,8 +11,8 @@ class AgentFileVisionToolCatalogTest {
     fun readImageFollowsFileToolsInsteadOfPersonalDataReads() {
         assertFalse("read_image" in names(terminalTools = false, sensitiveReads = true))
         assertTrue("read_image" in names(terminalTools = true, sensitiveReads = false))
-        assertTrue(readImageDescription().contains("同一轮最多调用 3 张"))
         assertTrue(readImageDescription().contains("多张图片后再继续"))
+        assertTrue(readImageDescription().contains("read_images"))
     }
 
     @Test
@@ -54,16 +54,29 @@ class AgentFileVisionToolCatalogTest {
     }
 
     @Test
-    fun readImagesDescriptionDocumentsBatchCallLimitAndDeckCard() {
+    fun readImagesDescriptionDocumentsBudgetGateAndDeckCard() {
         val tools = AgentToolCatalog.build(terminalTools = true, browserTools = false)
         val description = (0 until tools.length())
             .map(tools::getJSONObject)
             .first { it.getJSONObject("function").getString("name") == "read_images" }
             .getJSONObject("function")
             .getString("description")
-        assertTrue(description.contains("同一轮最多调用 2 次本工具"))
-        assertTrue(description.contains("12 张"))
+        assertTrue(description.contains("单次最多 6 张"))
+        assertTrue(description.contains("图片预算"))
         assertTrue(description.contains("牌堆"))
+        // 不得再承诺代码里不存在的「每轮 N 次」闸门：AgentLoop 不按轮计数，
+        // 写具体次数会让模型以为超了会被拦，实际不会。
+        assertFalse(description.contains("同一轮最多调用"))
+    }
+
+    @Test
+    fun readImageDescriptionDocumentsBudgetGateWithoutFakePerTurnLimit() {
+        val description = readImageDescription()
+        assertTrue(description.contains("图片预算"))
+        assertTrue(description.contains("read_images"))
+        // 同上：单张路径也不得承诺按轮计数的上限。
+        assertFalse(description.contains("同一轮最多调用"))
+        assertFalse(description.contains("同一轮最多读取 3 张"))
     }
 
     @Test
