@@ -1164,10 +1164,42 @@ class AgentModelClientLoopTest {
         // 不再静默返回空串：用户要能看到「只产生了思考」的解释，否则等同于点按无反应。
         assertTrue(result.content.contains("思考"))
         assertTrue(result.content.contains("继续"))
+        // 结束原因必须带上（finishReason = "stop"）：否则排查「为什么没出正文」只有固定文案。
+        assertTrue(result.content.contains("服务商结束原因：stop"))
         assertEquals(
             result.content.length,
             events.filterIsInstance<AgentEvent.RunFinished>().single().contentChars,
         )
+    }
+
+    @Test
+    fun emptyRoundFallbackOmitsStopReasonNoteWhenProviderGivesNone() {
+        // 拿不到结束原因时必须逐字退回原兜底文案，不凭空造一个「结束原因」出来。
+        val provider = object : AgentProviderClient by ScriptedProvider(emptyList()) {
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                onEvent(ProviderEvent.RequestStarted)
+                return ProviderResponse(assistant(finishReason = "", reasoning = "只想没写"))
+            }
+        }
+        val loop = AgentLoop(
+            config = modelConfig(),
+            messages = mutableListOf<AgentMessage>(AgentMessage.userText("开始")),
+            tools = AgentToolDefinition.fromJsonArray(
+                AgentToolCatalog.build(terminalTools = false, browserTools = false),
+            ),
+            provider = provider,
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult("""{"ok":true}""") },
+            runController = AgentRunController(), traceFormatter = AgentTraceFormatter(),
+            onEvent = {}, modelRetry = AgentModelRetry { _, _ -> },
+            sessionId = "conversation-empty-round-no-reason",
+        )
+        val result = loop.run()
+        assertTrue(result.content.contains("思考"))
+        assertFalse(result.content.contains("服务商结束原因"))
     }
 
     private class ScriptedProvider(
