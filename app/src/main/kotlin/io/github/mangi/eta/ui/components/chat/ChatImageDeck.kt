@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -389,19 +391,19 @@ private fun ChatDeckPager(
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChatDeckPagerArrow(Icons.Rounded.ChevronLeft, stringResource(R.string.pixiv_previous_image), looping || page > 0,
+        ChatDeckPagerArrow(MiuixIcons.Symbol.ChevronBackward, stringResource(R.string.pixiv_previous_image), looping || page > 0,
             contentColor, onPrevious)
         Text(stringResource(R.string.pixiv_page_counter, page + 1, pageCount),
             fontSize = if (onSurface) 12.sp else 10.sp, color = contentColor,
             fontWeight = if (onSurface) FontWeight.SemiBold else FontWeight.Normal)
-        ChatDeckPagerArrow(Icons.Rounded.ChevronRight, stringResource(R.string.pixiv_next_image), looping || page + 1 < pageCount,
+        ChatDeckPagerArrow(MiuixIcons.Symbol.ChevronForward, stringResource(R.string.pixiv_next_image), looping || page + 1 < pageCount,
             contentColor, onNext)
     }
 }
 
 @Composable
 private fun ChatDeckPagerArrow(
-    icon: ImageVector,
+    icon: VariableSymbol,
     label: String,
     enabled: Boolean,
     tint: Color,
@@ -413,7 +415,11 @@ private fun ChatDeckPagerArrow(
         haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
         onClick()
     }, contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(14.dp),
-            tint = tint.copy(alpha = if (enabled) 1f else 0.34f))
+        Icon(
+            painter = rememberSymbolPainter(icon),
+            contentDescription = label,
+            modifier = Modifier.size(14.dp),
+            tint = tint.copy(alpha = if (enabled) 1f else 0.34f),
+        )
     }
 }

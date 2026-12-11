@@ -17,16 +17,12 @@ import org.json.JSONTokener
  */
 internal object AgentConversationCodec {
     const val IMAGE_OMITTED_TEXT = "[图片观察已在当前回合使用，未写入持久会话]"
+
+    /** 敏感工具参数的占位形态：刻意不是合法 JSON。 */
+    const val REDACTED_ARGUMENTS_PLACEHOLDER = "[敏感参数未写入持久会话]"
     const val SENSITIVE_TOOL_OMITTED_TEXT =
         "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]"
 
-    /**
-     * 敏感工具参数的占位形态：刻意不是合法 JSON。
-     * 旧形态 {"redacted":true} 是合法 JSON，弱模型把它当成正确参数格式照抄
-     * （上游 Issue #323 实锤），生成 {"redacted":"true"} 之类的重放；
-     * 发给模型前 [normalizeRedactedToolCalls] 会把历史里的旧占位统一改写成这个形态。
-     */
-    const val REDACTED_ARGUMENTS_PLACEHOLDER = "[敏感参数未写入持久会话]"
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
@@ -220,10 +216,7 @@ internal object AgentConversationCodec {
                     target.put("reasoning_content", message.reasoningContent)
                 }
                 if (message.toolCallsJson.isNotBlank()) {
-                    target.put(
-                        "tool_calls",
-                        normalizeRedactedToolCalls(JSONTokener(message.toolCallsJson).nextValue()),
-                    )
+                    target.put("tool_calls", JSONTokener(message.toolCallsJson).nextValue())
                 }
             }
 
@@ -347,23 +340,47 @@ internal object AgentConversationCodec {
                     .put("arguments", argumentsJson),
             )
 
-    private fun sanitizeMessage(
-        message: AgentModelClient.ConversationMessage,
-    ): AgentModelClient.ConversationMessage =
-        message.copy(
-            role = message.role,
-            content = message.content,
-            contentJson = sanitizeContentJson(message.contentJson),
-            toolCallId = message.toolCallId,
-            reasoningContent = message.reasoningContent,
-            toolCallsJson = sanitizeToolCallsJson(message.toolCallsJson),
-        )
+    private val REJECTED_RESULT_CODES = setOf(
+        "TRUNCATED_TOOL_CALL",
+        "UNEXPECTED_TOOL_CALL",
+        "TOOL_NOT_AVAILABLE",
+        "TOOL_DISABLED",
+        "INVALID_TOOL",
+        "UNKNOWN_TOOL",
+        "MEMORY_DISABLED",
+        "REAL_MEMORY_READ_ONLY",
+        "DEVICE_DIRECT_TOOLS_DISABLED",
+        "DEVICE_SENSITIVE_READ_TOOLS_DISABLED",
+        "DEVICE_SENSITIVE_ACTION_TOOLS_DISABLED",
+        "ROOT_REQUIRED",
+        "ROOT_UNAVAILABLE",
+        "ROOT_EXECUTOR_CLOSED",
+        "LSPOSED_REQUIRED",
+        "DEVICE_UNSUPPORTED",
+        "ACCESSIBILITY_UNAVAILABLE",
+        "DISPLAY_UNAVAILABLE",
+        "ENTRY_SURFACE_NOT_READY",
+        "CALENDAR_PERMISSION_REQUIRED",
+        "LOCATION_PERMISSION_REQUIRED",
+        "NOTIFICATION_ACCESS_REQUIRED",
+        "APP_USAGE_ACCESS_REQUIRED",
+        "TERMINAL_TOOLS_DISABLED",
+        "BROWSER_TOOLS_DISABLED",
+        "TERMINAL_CLOSED",
+        "UNKNOWN_MCP_TOOL",
+        "MCP_EXECUTOR_CLOSED",
+        "MCP_CALL_FAILED",
+        "INVALID_TOOL_ARGUMENTS",
+    )
 
-    /** 防止生图工具调用误传内联 data URL 或原始本地文件路径落入持久 transcript。 */
+    internal fun rejectedErrorCode(content: String): String? {
+        val parsed = runCatching { JSONObject(content) }.getOrNull() ?: return null
+        if (parsed.optBoolean("ok", true)) return null
+        return parsed.optString("code").takeIf { it in REJECTED_RESULT_CODES }
+    }
+
     /**
      * 发给模型前把历史里的旧脱敏占位统一改写为 [REDACTED_ARGUMENTS_PLACEHOLDER]。
-     *
-     * 旧版本把脱敏参数写成 {"redacted":true} 合法 JSON 并随历史注入 prompt，
      * 弱模型会照抄该形状生成重放（上游 Issue #323）；这里在出口兜住所有旧形态，
      * 使脱敏占位永远不可能以参数格式出现在模型可见的请求里——旧会话 checkpoint 无需迁移。
      */
@@ -409,7 +426,7 @@ internal object AgentConversationCodec {
      * 占位对隐私足够，对「防模仿」不够——必须让敏感工具的名字与参数在跨回合历史里完全不出现。
      * 当前回合内模型仍能看到原始调用（脱敏只影响持久化），「仅供当前回合使用」的语义由此成立。
      */
-    fun pruneSensitiveToolCalls(
+    internal fun pruneSensitiveToolCalls(
         history: List<AgentModelClient.ConversationMessage>,
     ): List<AgentModelClient.ConversationMessage> {
         val removedCallIds = mutableSetOf<String>()
@@ -507,12 +524,6 @@ internal object AgentConversationCodec {
         }
         return message
     }
-
-    fun durableMessage(message: JSONObject): AgentModelClient.ConversationMessage =
-        sanitizeMessage(fromJsonObject(message))
-
-    fun encodedSize(messages: List<AgentModelClient.ConversationMessage>): Int =
-        json.encodeToString(messages).length
 
     private fun sanitizeMessage(
         message: AgentModelClient.ConversationMessage,

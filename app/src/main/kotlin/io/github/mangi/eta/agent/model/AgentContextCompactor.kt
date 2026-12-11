@@ -91,17 +91,12 @@ internal class AgentContextCompactor(
 
         // 被折叠段内含敏感调用（名单工具或动态标记）时禁用缓存复用分支：
         // mainPrefixMessages 用原始 messages 构造，会把未脱敏的敏感参数与结果带进摘要请求。
-        val hasSensitiveCalls = (0 until source.length()).any { index ->
-            val calls = source.optJSONObject(index)?.optJSONArray("tool_calls") ?: return@any false
-            (0 until calls.length()).any { callIndex ->
-                val call = calls.optJSONObject(callIndex) ?: return@any false
-                call.optString("id") in sensitiveIds ||
-                    AgentSensitiveToolPolicy.isSensitive(
-                        call.optJSONObject("function")?.optString("name").orEmpty(),
-                    ) ||
-                    AgentConversationCodec.isRedactedArgumentsValue(
-                        call.optJSONObject("function")?.opt("arguments"),
-                    )
+        val hasSensitiveCalls = source.any { message ->
+            val calls = (message as? AgentMessage.Assistant)?.toolCalls ?: return@any false
+            calls.any { call ->
+                call.id in sensitiveIds ||
+                    AgentSensitiveToolPolicy.isSensitive(call.name) ||
+                    AgentConversationCodec.isRedactedArgumentsValue(call.argumentsJson)
             }
         }
 

@@ -16,10 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Share
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -178,7 +178,7 @@ private fun ImageCardHeader(items: List<ImageDisplayPayload.Item>) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Image as ImageVector,
+                imageVector = MiuixIcons.Symbol.Image as ImageVector,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(17.dp),
@@ -235,12 +235,12 @@ private fun ImageCardActions(
         horizontalArrangement = Arrangement.End,
     ) {
         ImageCardActionButton(
-            icon = Icons.Rounded.Download as ImageVector,
+            icon = MiuixIcons.Symbol.Download as ImageVector,
             label = stringResource(R.string.action_save),
             onClick = onSave,
         )
         ImageCardActionButton(
-            icon = Icons.Rounded.Share as ImageVector,
+            icon = MiuixIcons.Symbol.Share as ImageVector,
             label = stringResource(R.string.ui_misc_share),
             onClick = onShare,
         )
@@ -332,7 +332,7 @@ private fun ExpiredImagePlaceholder() {
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            imageVector = Icons.Rounded.Image as ImageVector,
+            imageVector = MiuixIcons.Symbol.Image as ImageVector,
             contentDescription = null,
             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
             modifier = Modifier.size(28.dp),

@@ -28,11 +28,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.Refresh
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
+import top.yukonga.miuix.kmp.icon.symbol.ExpandMore1
+import top.yukonga.miuix.kmp.icon.symbol.Movie
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -167,7 +168,11 @@ internal fun HavenSearchCard(id: String, searches: List<ToolActivityMessageUi>, 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.Movie, null, Modifier.size(19.dp), tint = colors.primary)
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Movie),
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp), tint = colors.primary,
+                )
                 Text(
                     stringResource(R.string.haven_search_title),
                     fontSize = 15.sp,
@@ -401,9 +406,9 @@ private fun HavenArtwork(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Rounded.Refresh,
-                    stringResource(R.string.pixiv_retry_image),
-                    Modifier.size(24.dp),
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
+                    contentDescription = stringResource(R.string.pixiv_retry_image),
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }
@@ -486,7 +491,12 @@ private fun HavenExpandButton(expanded: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(15.dp), tint = color)
+        Icon(
+            painter = rememberSymbolPainter(if (expanded) MiuixIcons.Symbol.ExpandLess else MiuixIcons.Symbol.ExpandMore1),
+            contentDescription = null,
+            modifier = Modifier.size(15.dp),
+            tint = color,
+        )
         Text(label, fontSize = 12.sp, color = color, fontWeight = FontWeight.SemiBold)
     }
 }

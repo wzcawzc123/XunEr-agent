@@ -162,7 +162,6 @@ internal class AgentLocalTools(
                 localWebSearch = true,
             ),
         )
->>>>>>> b04b9cab (feat(tool): 接入执行链——参数体检优先于权限与 schema)
     }
     private val deviceController = RootShellDeviceController(logger, screenshotExcludedPackages, rootAvailable)
     private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)

@@ -23,11 +23,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
+import top.yukonga.miuix.kmp.icon.symbol.ExpandMore1
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -171,7 +172,11 @@ internal fun ImageSearchCard(id: String, searches: List<ToolActivityMessageUi>, 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.Search, null, Modifier.size(19.dp), tint = colors.primary)
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp), tint = colors.primary,
+                )
                 Text(stringResource(R.string.image_search_title), fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, modifier = Modifier.alignByBaseline())
                 val badge = when {
@@ -403,7 +408,12 @@ private fun PixivExpandButton(expanded: Boolean, onClick: () -> Unit) {
         onClick()
     }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(15.dp), tint = color)
+        Icon(
+            painter = rememberSymbolPainter(if (expanded) MiuixIcons.Symbol.ExpandLess else MiuixIcons.Symbol.ExpandMore1),
+            contentDescription = null,
+            modifier = Modifier.size(15.dp),
+            tint = color,
+        )
         Text(label, fontSize = 12.sp, color = color, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -445,12 +455,15 @@ private fun PixivArtwork(
         if (failed && onClick != null) {
             Box(Modifier.align(Alignment.Center).size(48.dp)
                 .clickable(role = Role.Button) { retry++ }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Refresh, stringResource(R.string.pixiv_retry_image), Modifier.size(24.dp))
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
+                    contentDescription = stringResource(R.string.pixiv_retry_image),
+                    modifier = Modifier.size(24.dp))
             }
         }
         if (front) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer { alpha = captionAlpha() }
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))                )
                 .padding(start = 10.dp, end = 10.dp, top = 29.dp, bottom = 9.dp)) {
                 // 标题/「↗」= 直跳原页入口（点图开大图后此入口保留不动）。
                 Row(Modifier.fillMaxWidth()

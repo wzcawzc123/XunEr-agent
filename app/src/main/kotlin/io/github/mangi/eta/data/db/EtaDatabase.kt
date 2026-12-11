@@ -317,7 +317,6 @@ internal abstract class EtaDatabase : RoomDatabase() {
         internal val MIGRATION_32_37 = upgradeSchemaToLatest(32)
         internal val MIGRATION_33_37 = upgradeSchemaToLatest(33)
         internal val MIGRATION_34_37 = upgradeSchemaToLatest(34)
-        internal val MIGRATION_35_37 = upgradeSchemaToLatest(35)
         internal val MIGRATION_36_37 = upgradeSchemaToLatest(36)
 
         /**
@@ -340,7 +339,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 MIGRATION_23_37, MIGRATION_24_37, MIGRATION_25_37, MIGRATION_26_37,
                 MIGRATION_27_37, MIGRATION_28_37, MIGRATION_29_37, MIGRATION_30_37,
                 MIGRATION_31_37, MIGRATION_32_37, MIGRATION_33_37, MIGRATION_34_37,
-                MIGRATION_35_37, MIGRATION_36_37,
+                MIGRATION_35_36, MIGRATION_36_37,
             )
         }
 
@@ -450,7 +449,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
             database.execSQL("ALTER TABLE provider_models ADD COLUMN reasoning_field TEXT")
         }
 
-        internal val MIGRATION_35_37 = Migration(35, 36) { database ->
+        internal val MIGRATION_35_36 = Migration(35, 36) { database ->
             database.execSQL(
                 "CREATE TABLE IF NOT EXISTS subagent_sessions (" +
                     "id TEXT NOT NULL, " +
