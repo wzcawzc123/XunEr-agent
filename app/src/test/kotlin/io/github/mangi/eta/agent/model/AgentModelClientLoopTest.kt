@@ -1182,7 +1182,11 @@ class AgentModelClientLoopTest {
                 onEvent: (ProviderEvent) -> Unit,
             ): ProviderResponse {
                 onEvent(ProviderEvent.RequestStarted)
-                return ProviderResponse(assistant(finishReason = "", reasoning = "只想没写"))
+                // stopReason 仍是 END_TURN（否则 validateChatResponse 会直接判 MODEL_EMPTY_RESPONSE，
+                // 根本走不到兜底分支），只是拿不到原始结束原因字符串。
+                return ProviderResponse(
+                    assistant(finishReason = "stop", rawStopReason = "", reasoning = "只想没写"),
+                )
             }
         }
         val loop = AgentLoop(
@@ -1247,12 +1251,14 @@ class AgentModelClientLoopTest {
         toolCalls: List<AgentModelClient.ToolCall> = emptyList(),
         reasoning: String = "",
         refusalExplanation: String? = null,
+        // 默认与 finishReason 一致；单独传可模拟「协议判得出 stopReason、但拿不到原始结束原因」。
+        rawStopReason: String = finishReason,
     ): AgentMessage.Assistant = AgentMessage.assistant(
         content = content,
         reasoningContent = reasoning,
         toolCalls = toolCalls,
         stopReason = AssistantStopReason.fromWireValue(finishReason),
-        rawStopReason = finishReason,
+        rawStopReason = rawStopReason,
         refusalExplanation = refusalExplanation,
     )
 
