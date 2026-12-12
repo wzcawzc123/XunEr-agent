@@ -89,6 +89,7 @@ internal class AgentRunMessageProjector(
             runId = runId,
             messages = finalizeThinking(runId, messages),
             finalContent = event.finalContent,
+            finalRound = event.round,
         )
         is AgentEvent.UserSupplementReceived,
         is AgentEvent.RunStarted,
@@ -396,12 +397,13 @@ internal class AgentRunMessageProjector(
         runId: String,
         messages: List<AgentChatMessageUi>,
         finalContent: String? = null,
+        finalRound: Int? = null,
     ): List<AgentChatMessageUi> {
         val expected = finalContent?.trimEnd()
         val finalized = messages.map { message ->
             if (message is AgentMessageUi && isAssistantMessageForRun(message.id, runId)) {
                 message.copy(
-                    content = repairText(runId, message, messages, expected) ?: message.content.trimEnd(),
+                    content = repairText(runId, message, messages, expected, finalRound) ?: message.content.trimEnd(),
                     isStreaming = false,
                     renderMarkdown = true,
                 )
@@ -418,7 +420,7 @@ internal class AgentRunMessageProjector(
         }
         if (hasTextBlock) return finalized
         return finalized + AgentMessageUi(
-            id = assistantMessageId(runId, round = 1, index = 0),
+            id = assistantMessageId(runId, round = finalRound ?: 1, index = 0),
             content = expected,
             isStreaming = false,
             renderMarkdown = true,
@@ -430,19 +432,29 @@ internal class AgentRunMessageProjector(
      *
      * 正文原先完全依赖逐条 delta 累加，只要有一条事件没送到（Binder 事务超限、
      * 进程重启、投递异常被吞），UI 上的正文就永久缺一段，且没有任何机制能发现。
-     * RunFinished 现在带最终正文，这里做一次对账：
+     * RunFinished 现在带最终正文，这里做一次对账。
+     *
+     * **只修收尾那一轮**（[finalRound]）。一个 run 里每轮都有自己的正文块
+     * （id 形如 `assistant-<runId>-<round>-<index>`），而最终正文只属于收尾轮。
+     * 早期实现按「该轮是否只有一块」判断，没有比对轮次，导致中间轮次只要有正文
+     * （例如「我先看一下文件」+ 调工具）就会被收尾正文整段覆盖。
+     *
+     * 拿不到收尾轮次时一律不修：宁可少补，也不能用最终正文覆盖别的轮次。
      *
      * - 单块：直接以最终正文为准（最常见，也是丢字的主要场景）
-     * - 多块：只处理最后一块，且必须是最终正文的前缀才补全，避免覆盖前面轮次的正文
+     * - 多块：只处理最后一块，且必须是最终正文的前缀才补全
      */
     private fun repairText(
         runId: String,
         message: AgentMessageUi,
         messages: List<AgentChatMessageUi>,
         expected: String?,
+        finalRound: Int?,
     ): String? {
         if (expected.isNullOrEmpty()) return null
+        if (finalRound == null) return null
         val round = message.id.assistantRound(runId) ?: return null
+        if (round != finalRound) return null
         val blocksInRound = messages.count { candidate ->
             candidate is AgentMessageUi && candidate.id.assistantRound(runId) == round
         }

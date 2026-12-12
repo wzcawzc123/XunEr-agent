@@ -922,4 +922,51 @@ class AgentRunMessageProjectorTest {
         assertEquals("旧版兼容性被破坏", "旧版正文", messages.filterIsInstance<AgentMessageUi>().single().content)
     }
 
+
+    @Test
+    fun runFinishedDoesNotOverwriteEarlierRoundText() {
+        // 多轮：第 5 轮正文（单块，例如「我先看一下文件」+ 调工具），第 22 轮收尾。
+        // 收尾对账只能修第 22 轮，绝不能把第 5 轮的正文替换成最终正文。
+        val projector = AgentRunMessageProjector { 1_000L }
+        var messages = projector.appendTextDelta("run", 5, 0, "我先看一下文件。", emptyList())
+        messages = projector.appendTextDelta("run", 22, 0, "最终答复。", messages)
+        messages = projector.applyEvent(
+            "run",
+            AgentEvent.RunFinished(round = 22, contentChars = 5, finalContent = "最终答复。"),
+            messages,
+        )
+        val texts = messages.filterIsInstance<AgentMessageUi>()
+        assertEquals("第 5 轮正文被收尾正文覆盖", "我先看一下文件。", texts[0].content)
+        assertEquals("最终答复。", texts[1].content)
+    }
+
+    @Test
+    fun runFinishedRepairsOnlyFinalRoundWhenEarlierRoundLostDeltas() {
+        // 第 5 轮正文完整、第 22 轮丢了一段：只补第 22 轮。
+        val projector = AgentRunMessageProjector { 1_000L }
+        var messages = projector.appendTextDelta("run", 5, 0, "中间说明。", emptyList())
+        messages = projector.appendTextDelta("run", 22, 0, "最终前段。", messages)
+        messages = projector.applyEvent(
+            "run",
+            AgentEvent.RunFinished(round = 22, contentChars = 20, finalContent = "最终前段。最终后段。"),
+            messages,
+        )
+        val texts = messages.filterIsInstance<AgentMessageUi>()
+        assertEquals("中间轮次不应被改动", "中间说明。", texts[0].content)
+        assertEquals("收尾轮应补齐", "最终前段。最终后段。", texts[1].content)
+    }
+
+    @Test
+    fun finalizeTextWithoutFinalRoundNeverRepairs() {
+        // 拿不到收尾轮次（旧调用点）时一律不修：宁可少补，也不能用最终正文覆盖别的轮次。
+        val projector = AgentRunMessageProjector { 1_000L }
+        val messages = projector.appendTextDelta("run", 5, 0, "第五轮正文。", emptyList())
+        val finalized = projector.finalizeText("run", messages, finalContent = "完全不同的内容")
+        assertEquals(
+            "缺少 finalRound 时不得覆盖",
+            "第五轮正文。",
+            finalized.filterIsInstance<AgentMessageUi>().single().content,
+        )
+    }
+
 }
