@@ -185,9 +185,6 @@ internal abstract class EtaDatabase : RoomDatabase() {
             execSQL("DROP TABLE IF EXISTS conversation_plans")
             addColumnIfMissing("model_providers", "auth_mode", "TEXT NOT NULL DEFAULT 'api_key'")
             addColumnIfMissing("conversations", "is_pinned", "INTEGER NOT NULL DEFAULT 0")
-            // 上游 32：会话所属项目（可空）。
-            addColumnIfMissing("conversations", "project_id", "TEXT")
-            execSQL("CREATE INDEX IF NOT EXISTS index_conversations_project_id ON conversations (project_id)")
             addColumnIfMissing("conversation_messages", "step_count", "INTEGER")
             addColumnIfMissing("conversation_messages", "llm_ms", "INTEGER")
             addColumnIfMissing("conversation_messages", "tool_ms", "INTEGER")
@@ -199,46 +196,6 @@ internal abstract class EtaDatabase : RoomDatabase() {
             addColumnIfMissing("mcp_servers", "tools_truncation_reason", "TEXT")
             addColumnIfMissing("conversation_messages", "cache_write_tokens", "INTEGER")
             addColumnIfMissing("conversation_messages", "compaction_archive_id", "TEXT")
-            // 上游 35→36 新增的表：收敛器只补列，不建表，这里必须显式建，否则升级后 Room 校验失败直接崩溃。
-            execSQL(
-                "CREATE TABLE IF NOT EXISTS subagent_sessions (" +
-                    "id TEXT NOT NULL, " +
-                    "session_scope_key TEXT NOT NULL, " +
-                    "subagent_id TEXT NOT NULL, " +
-                    "conversation_id TEXT, " +
-                    "parent_tool_call_id TEXT NOT NULL, " +
-                    "description TEXT NOT NULL, " +
-                    "prompt TEXT NOT NULL, " +
-                    "readonly_mode INTEGER NOT NULL, " +
-                    "forked_context INTEGER NOT NULL, " +
-                    "model_id TEXT NOT NULL, " +
-                    "model_display_name TEXT NOT NULL, " +
-                    "status TEXT NOT NULL, " +
-                    "stop_reason TEXT NOT NULL, " +
-                    "transcript_json TEXT NOT NULL, " +
-                    "steps_json TEXT NOT NULL, " +
-                    "output_text TEXT NOT NULL, " +
-                    "error_text TEXT, " +
-                    "usage_json TEXT NOT NULL, " +
-                    "total_tool_steps INTEGER NOT NULL, " +
-                    "has_sensitive_reads INTEGER NOT NULL, " +
-                    "created_at INTEGER NOT NULL, " +
-                    "updated_at INTEGER NOT NULL, " +
-                    "PRIMARY KEY(id))"
-            )
-            execSQL(
-                "CREATE UNIQUE INDEX IF NOT EXISTS index_subagent_sessions_session_scope_key_subagent_id " +
-                    "ON subagent_sessions(session_scope_key, subagent_id)"
-            )
-            execSQL(
-                "CREATE INDEX IF NOT EXISTS index_subagent_sessions_conversation_id " +
-                    "ON subagent_sessions(conversation_id)"
-            )
-            execSQL(
-                "CREATE INDEX IF NOT EXISTS index_subagent_sessions_updated_at " +
-                    "ON subagent_sessions(updated_at)"
-            )
-            createSubagentCleanup(this)
             // 上游 3.4.4+（27）：Vertex AI 端点配置列。
             addColumnIfMissing("model_providers", "vertex_project", "TEXT NOT NULL DEFAULT ''")
             addColumnIfMissing("model_providers", "vertex_location", "TEXT NOT NULL DEFAULT 'global'")
@@ -303,6 +260,73 @@ internal abstract class EtaDatabase : RoomDatabase() {
             addColumnIfMissing("scheduled_tasks", "show_running_notification", "INTEGER NOT NULL DEFAULT 0")
             // 上游 31 新增：模型回复的结构化参考来源列表。
             addColumnIfMissing("conversation_messages", "sources_json", "TEXT NOT NULL DEFAULT '[]'")
+            // 上游 1f9164bf（31→35）新增：项目表、会话归属列、模型覆盖列。
+            // 收敛器只补列不建表，从旧版本直达当前版本时缺 projects 表会让 Room 校验失败，故显式补建。
+            execSQL(
+                "CREATE TABLE IF NOT EXISTS projects (" +
+                    "id TEXT NOT NULL PRIMARY KEY, " +
+                    "name TEXT NOT NULL, " +
+                    "instructions TEXT NOT NULL, " +
+                    "working_dir_kind TEXT NOT NULL DEFAULT 'none', " +
+                    "working_dir_path TEXT, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL)"
+            )
+            addColumnIfMissing("conversations", "project_id", "TEXT")
+            execSQL(
+                "CREATE INDEX IF NOT EXISTS index_conversations_project_id ON conversations (project_id)"
+            )
+            addColumnIfMissing("provider_models", "api_protocol_override", "TEXT")
+            addColumnIfMissing("provider_models", "base_url_override", "TEXT")
+            addColumnIfMissing("provider_models", "max_output_tokens", "INTEGER")
+            addColumnIfMissing("provider_models", "reasoning_field", "TEXT")
+            // 上游 3dc41f20（35→36）新增：同构子智能体会话表。
+            // 收敛器只补列不建表，从旧版本直达当前版本时缺该表会让 Room 校验失败，故显式补建。
+            execSQL(
+                "CREATE TABLE IF NOT EXISTS subagent_sessions (" +
+                    "id TEXT NOT NULL, " +
+                    "session_scope_key TEXT NOT NULL, " +
+                    "subagent_id TEXT NOT NULL, " +
+                    "conversation_id TEXT, " +
+                    "parent_tool_call_id TEXT NOT NULL, " +
+                    "description TEXT NOT NULL, " +
+                    "prompt TEXT NOT NULL, " +
+                    "readonly_mode INTEGER NOT NULL, " +
+                    "forked_context INTEGER NOT NULL, " +
+                    "model_id TEXT NOT NULL, " +
+                    "model_display_name TEXT NOT NULL, " +
+                    "status TEXT NOT NULL, " +
+                    "stop_reason TEXT NOT NULL, " +
+                    "transcript_json TEXT NOT NULL, " +
+                    "steps_json TEXT NOT NULL, " +
+                    "output_text TEXT NOT NULL, " +
+                    "error_text TEXT, " +
+                    "usage_json TEXT NOT NULL, " +
+                    "total_tool_steps INTEGER NOT NULL, " +
+                    "has_sensitive_reads INTEGER NOT NULL, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "updated_at INTEGER NOT NULL, " +
+                    "PRIMARY KEY(id))"
+            )
+            execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_subagent_sessions_session_scope_key_subagent_id " +
+                    "ON subagent_sessions(session_scope_key, subagent_id)"
+            )
+            execSQL(
+                "CREATE INDEX IF NOT EXISTS index_subagent_sessions_conversation_id " +
+                    "ON subagent_sessions(conversation_id)"
+            )
+            // Entity 声明了三个索引，缺一个 Room 校验就会失败（迁移测试实测报
+            // IllegalStateException at RoomConnectionManager）。前两个补完时漏了这个。
+            execSQL(
+                "CREATE INDEX IF NOT EXISTS index_subagent_sessions_updated_at " +
+                    "ON subagent_sessions(updated_at)"
+            )
+            // 上游 MIGRATION_35_36 末尾会建这两个触发器；收敛器替代了那条逐级迁移，
+            // 只建表和索引会漏掉触发器——迁移测试实测「删除会话后子智能体会话未被清理」。
+            // createSubagentCleanup 内部有 hasTable 判断，重复调用安全。
+            createTextChunkCleanup(this)
+            createSubagentCleanup(this)
         }
 
         internal fun upgradeSchemaToLatest(from: Int): Migration =

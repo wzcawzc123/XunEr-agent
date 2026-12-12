@@ -150,6 +150,7 @@ internal class AgentParallelToolImageTest {
         AgentModelClient.complete(
             config = modelConfig(),
             prompt = "读图",
+            repeatToolBreakerEnabled = true,
             toolExecutor = AgentModelClient.ToolExecutor { call ->
                 AgentModelClient.ToolResult(
                     content = JSONObject().put("ok", true).put("tool", "read_image")
