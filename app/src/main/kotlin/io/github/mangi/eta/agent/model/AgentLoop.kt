@@ -18,6 +18,7 @@ import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
 import io.github.mangi.eta.agent.model.format.CitationFormatter
 import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.media.ModelImageBudget
+import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentModelRetry
@@ -87,6 +88,25 @@ internal class AgentLoop(
     private var precedingTools: List<AgentToolDefinition>? = null
     @Volatile
     private var lastBalancedMessageEnd: Int = messages.size
+    /**
+     * 重复调用检测：连续用**完全相同的参数**调同一个工具，通常意味着模型在原地打转
+     * （改了没生效、看错了输出、或忘了已经试过）。
+     *
+     * 只提醒、不拦截：有些工具确实需要幂等重试（等页面加载完再点），硬阻断会误伤。
+     */
+    private var lastToolSignature: String? = null
+    private var repeatToolStreak = 0
+    private var pendingRepeatNudge: String? = null
+
+    /**
+     * 空回合纠偏计数：模型只产出思考、既没有正文也没有工具调用时，本回合等于什么都没做。
+     *
+     * 出现工具进展即复位——跨越正常回合累计会把「偶发空回合」误判成顽固故障。
+     */
+    private var emptyRoundStreak = 0
+    private var autoContinueRounds = 0
+    private var pendingEmptyRoundNudge: String? = null
+
     private val context = AgentContextSession(
         config, messages, systemCount, operationId, provider, runController,
         { sensitiveToolCallIds }, onEvent, onContextSnapshot, { transcript.size },
@@ -179,9 +199,25 @@ internal class AgentLoop(
             synchronized(toolBatchLock) {
                 lastBalancedMessageEnd = messages.size
             }
-            val requestMessages = AssistantScreenContextProjection.project(
+            var requestMessages = AssistantScreenContextProjection.project(
                 roleplayContext?.projectMessages(messages) ?: messages.toList(),
             )
+            // 重复调用提醒只随下一轮请求发出，不写回持久历史。
+            pendingRepeatNudge?.let { nudge ->
+                pendingRepeatNudge = null
+                requestMessages = requestMessages + AgentMessage.userText(
+                    text = nudge,
+                    origin = AgentUserTurnOrigin.NUDGE,
+                )
+            }
+            // 空回合纠偏同样只随下一轮请求发出，不写回持久历史。
+            pendingEmptyRoundNudge?.let { nudge ->
+                pendingEmptyRoundNudge = null
+                requestMessages = requestMessages + AgentMessage.userText(
+                    text = nudge,
+                    origin = AgentUserTurnOrigin.NUDGE,
+                )
+            }
             var roundInputTokens: Int? = null
             var roundUsage: AgentTokenUsage? = null
             var stepStartedAtMs = monotonicNowMs()
@@ -441,22 +477,42 @@ internal class AgentLoop(
 
             val content = assistantMessage.textContent.trim()
             if (content.isBlank() || content == "null") {
-                val finishReason = assistantMessage.rawStopReason
-                val message = if (finishReason.isNotBlank()) {
-                    AppStrings.get(
-                        R.string.loop_err_empty_response_reason,
-                        "模型接口第 %1\$d 轮返回为空：%2\$s",
-                        round,
-                        finishReason,
-                    )
-                } else {
-                    AppStrings.get(
-                        R.string.loop_err_empty_response,
-                        "模型接口第 %1\$d 轮返回为空",
-                        round,
-                        )
+                // 走到这里说明「只产生了思考、没有正文也没有工具调用」。
+                // 本回合没有任何产出：先纠偏重试；预算用尽后按「运行已完成但没有返回文字」收尾，
+                // 而不是让整次运行失败、丢掉此前已完成的工具工作。
+                emptyRoundStreak += 1
+                if (emptyRoundStreak <= MAX_EMPTY_ROUND_NUDGES) {
+                    pendingEmptyRoundNudge = EMPTY_ROUND_NUDGE
+                    round += 1
+                    continue
                 }
-                error(message)
+                publishTranscript()
+                // 静默返回空正文会让用户以为「点了没反应」；给一句解释，进度仍完整保留。
+                // 结束原因一并带上：没有它，排查「模型为什么没出正文」只能看到固定文案。
+                val fallback = emptyRoundFallback(assistantMessage.rawStopReason)
+                onEvent(AgentEvent.RunFinished(round = round, contentChars = fallback.length))
+                return Result(
+                    content = fallback,
+                    reasoningContent = reasoningSnapshot(),
+                    sensitiveToolCallIds = sensitiveToolCallIds.toSet(),
+                )
+            }
+
+            // 收尾拦截——模型说了「下一步/要继续」却不再调工具（tools_json 为空即走到这里），
+            // 而用户明确要求跑到底时，自动注入一条续跑指令再跑一轮，避免「承诺了却收工」。
+            // 仅在用户要求跑到底时启用，且有连续自动续跑上限，防止任务真做完时无限空转。
+            if (purpose.allowsTools && autoContinueRounds < MAX_AUTO_CONTINUE_ROUNDS &&
+                isClosingWithoutAction(content) && userRequestedCompletion()
+            ) {
+                autoContinueRounds += 1
+                AndroidAgentLogger.info("auto_continue round=$round n=$autoContinueRounds")
+                appendMessageBeforePendingObservation(autoContinueMessage())
+                context.userAppended()
+                turnMetrics.reset()
+                fetchedWebSources.clear()
+                searchedWebSources.clear()
+                round += 1
+                continue
             }
 
             publishTranscript()
@@ -710,11 +766,68 @@ internal class AgentLoop(
         return outcomes
     }
 
+    /**
+     * 记录本次工具调用的「工具名 + 规范化参数」签名，连续重复时排入提醒。
+     *
+     * 规范化：折叠空白，避免「同样命令只因格式微差就绕过检测」。
+     * 只保留最近一次签名——中间夹了别的调用就说明不是死循环，计数归零。
+     */
+    private fun trackRepeatedToolCall(toolCall: AgentModelClient.ToolCall) {
+        val signature = toolCall.name + "|" + toolCall.argumentsJson.trim().replace(Regex("\\s+"), " ")
+        if (signature == lastToolSignature) {
+            repeatToolStreak += 1
+        } else {
+            lastToolSignature = signature
+            repeatToolStreak = 1
+            return
+        }
+        if (repeatToolStreak == REPEAT_NUDGE_THRESHOLD) {
+            pendingRepeatNudge = REPEAT_TOOL_NUDGE.format(toolCall.name, repeatToolStreak)
+        }
+    }
+
+    /**
+     * 收尾拦截的续跑指令：模型承诺了「下一步/要继续」却不再调工具时注入，把控制权推回工具循环。
+     */
+    private fun autoContinueMessage(): AgentMessage.User =
+        AgentMessage.userText(
+            text = "你刚才的回复里说了要继续或列出了下一步，但没有实际调用任何工具就结束了。" +
+                "请不要停在计划或汇报；继续用工具执行剩余任务，直到全部完成再一次性汇报结果。",
+            messageId = "user-$operationId-auto-continue-${++supplementIndex}",
+            origin = AgentUserTurnOrigin.NUDGE,
+        )
+
+    /** 判定这轮是「承诺要继续、却没有实际动作」的收尾。 */
+    private fun isClosingWithoutAction(content: String): Boolean =
+        AgentCompletionGauge.isClosingWithoutAction(content)
+
+    /** 用户最近是否明确要求「一直跑到完成」。只在最近一条真实用户消息里判定，避免把历史指令无限外推。 */
+    private fun userRequestedCompletion(): Boolean {
+        for (index in messages.indices.reversed()) {
+            val message = messages[index]
+            if (message !is AgentMessage.User) continue
+            if (message.isEphemeralTurn) continue
+            val text = message.plainText()
+            if (text.isBlank()) continue
+            return AgentCompletionGauge.isCompletionDirective(text)
+        }
+        return false
+    }
+
+    /** 空回合预算用尽后的收尾正文；带结束原因便于排查。 */
+    private fun emptyRoundFallback(rawStopReason: String): String =
+        if (rawStopReason.isBlank()) {
+            EMPTY_ROUND_FALLBACK
+        } else {
+            EMPTY_ROUND_FALLBACK + "\n\n（模型结束原因：$rawStopReason）"
+        }
+
     private fun executeTool(
         round: Int,
         toolCall: AgentModelClient.ToolCall,
     ): ToolOutcome {
         runController.throwIfCancelled()
+        trackRepeatedToolCall(toolCall)
         if (toolCall.name !in availableToolNames) {
             return rejectedToolOutcome(
                 round = round,
@@ -1026,3 +1139,30 @@ internal class AgentLoop(
 
 /** 单请求观察图片张数上限（与跨进程图片传输上限一致）。 */
 private const val MAX_REQUEST_IMAGES = 8
+
+private const val REPEAT_NUDGE_THRESHOLD = 3
+
+private const val REPEAT_TOOL_NUDGE =
+    "[系统提醒] 你已经连续 %2\$d 次用完全相同的参数调用 %1\$s，输出不会变化。" +
+        "如果是在等状态变化，请先确认状态确实变了；否则换一种方法，或说明卡在哪里。"
+
+/** 连续空回合的纠偏上限；用尽后按「没有返回文字」自然收尾，而不是让整次运行失败。 */
+private const val MAX_EMPTY_ROUND_NUDGES = 2
+
+/** 收尾拦截的连续自动续跑上限；超过即认为任务真的做完了，放行收尾，防止无限空转。 */
+private const val MAX_AUTO_CONTINUE_ROUNDS = 2
+
+private const val EMPTY_ROUND_NUDGE =
+    "上一轮只产生了思考内容，既没有正文也没有工具调用。" +
+        "请直接输出给用户的答复正文；如果任务还需要继续执行，请给出工具调用。"
+
+/**
+ * 纠偏预算用尽后的收尾正文。
+ *
+ * 不返回空串：空正文在界面上等于「什么都没发生」，用户只能重述需求；
+ * 而此前跑过的工具与结果其实都还在会话里。这里明确说明现状与下一步可做什么。
+ */
+private const val EMPTY_ROUND_FALLBACK =
+    "（模型这一轮只产生了思考内容，没有生成正文。）\n\n" +
+        "此前已完成的操作和结果都保留在会话里，可以直接说「继续」，或者换个说法再问一次。"
+
