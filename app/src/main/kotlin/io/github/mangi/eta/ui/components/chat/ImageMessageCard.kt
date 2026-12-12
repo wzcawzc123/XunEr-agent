@@ -20,6 +20,8 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Image
 import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -178,7 +180,7 @@ private fun ImageCardHeader(items: List<ImageDisplayPayload.Item>) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = MiuixIcons.Symbol.Image as ImageVector,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Image),
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(17.dp),
@@ -235,12 +237,12 @@ private fun ImageCardActions(
         horizontalArrangement = Arrangement.End,
     ) {
         ImageCardActionButton(
-            icon = MiuixIcons.Symbol.Download as ImageVector,
+            icon = MiuixIcons.Symbol.Download,
             label = stringResource(R.string.action_save),
             onClick = onSave,
         )
         ImageCardActionButton(
-            icon = MiuixIcons.Symbol.Share as ImageVector,
+            icon = MiuixIcons.Symbol.Share,
             label = stringResource(R.string.ui_misc_share),
             onClick = onShare,
         )
@@ -249,7 +251,7 @@ private fun ImageCardActions(
 
 @Composable
 private fun ImageCardActionButton(
-    icon: ImageVector,
+    icon: VariableSymbol,
     label: String,
     onClick: () -> Unit,
 ) {
@@ -261,7 +263,7 @@ private fun ImageCardActionButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = icon,
+            painter = rememberSymbolPainter(icon),
             contentDescription = null,
             tint = MiuixTheme.colorScheme.primary,
             modifier = Modifier.size(17.dp),
@@ -332,7 +334,7 @@ private fun ExpiredImagePlaceholder() {
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            imageVector = MiuixIcons.Symbol.Image as ImageVector,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Image),
             contentDescription = null,
             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
             modifier = Modifier.size(28.dp),
