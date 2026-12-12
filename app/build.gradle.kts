@@ -49,8 +49,8 @@ android {
         // 5.13.0 的 visibility 方案经真机验证后按用户要求整体回退：代码回到 5.12.1，
         // 版本号只能前进（设备已装 2026120601，降回 2026120507 会被系统拒绝安装），
         // 因此记为 5.12.2 —— 语义上仍是 5.12 线，只是撤销了那次改动。
-        versionCode = 2026121001
-        versionName = "5.20.0"
+        versionCode = 2026121204
+        versionName = "6.2.0"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
@@ -146,6 +146,13 @@ android {
             )
         }
     }
+}
+
+ksp {
+    // Room schema 导出：让每次 schema 变化都留下可对比的 JSON，
+    // 配合 CI 检查「schema 变了但 SCHEMA_VERSION 没变」——6.0.0→6.1.0 闪退就是漏了这个。
+    arg("room.schemaLocation", "$projectDir/schemas")
+    arg("room.generateKotlin", "true")
 }
 
 androidComponents {
