@@ -395,10 +395,45 @@ internal class AgentLoop(
                     )
                 }
 
+                // 工具跑出了实际进展：空回合计数复位，避免跨越正常回合累计。
+                emptyRoundStreak = 0
+                autoContinueRounds = 0
                 val outcomes = executeToolBatch(round, toolCalls, providerResponse.stopReason)
-                outcomes.forEach { outcome ->
+                // 方案 A：用量元信息只挂在「最后一个非 memory_get 的工具结果」末尾，一次性写入。
+                // memory_get 刚做过 L0 豁免以完整返回，不能被元信息污染。
+                // tool_result 进入 messages 后不再改动 → 前缀稳定，对 DeepSeek/OpenAI 前缀匹配与
+                // Anthropic cache_control 断点前移均安全（已发送内容不变是所有前缀缓存的共同前提）。
+                val usageGauge = context.usageGauge()
+                val usageTargetIndex = outcomes.indexOfLast { it.call.name !in MEMORY_READ_RESULT_TOOLS }
+                outcomes.forEachIndexed { index, outcome ->
                     collectLocalWebSources(outcome)
-                    appendMessage(AgentMessage.toolResult(outcome.call, outcome.result))
+                    // L0 入口压缩：结果在进历史前就瘦身，不改写已有消息 → 前缀缓存零影响。
+                    // 埋点：压缩发生时记录前后长度。没有它就无法证明这个功能实际触发过、省了多少。
+                    val raw = outcome.result.content
+                    val exempt = outcome.call.name in MEMORY_READ_RESULT_TOOLS
+                    val compacted = if (exempt) raw else AgentToolOutputCompactor.compact(raw)
+                    if (compacted.length != raw.length) {
+                        AndroidAgentLogger.info(
+                            "l0_compact tool=${outcome.call.name} ${raw.length}->${compacted.length}",
+                        )
+                    } else if (!exempt && raw.length > AgentToolOutputCompactor.SOFT_LIMIT_CHARS) {
+                        // 超过文本阈值却原样放行 = 走了结构化通道。
+                        // 与 l0_compact 同级用 info：JVM 单测里 android.util.Log.d 未 mock 会抛异常。
+                        AndroidAgentLogger.info(
+                            "l0_pass tool=${outcome.call.name} len=${raw.length}",
+                        )
+                    }
+                    val finalContent = if (index == usageTargetIndex && usageGauge != null) {
+                        compacted + "\n\n" + usageGauge
+                    } else {
+                        compacted
+                    }
+                    appendMessage(
+                        AgentMessage.toolResult(
+                            outcome.call,
+                            outcome.result.copy(content = finalContent),
+                        ),
+                    )
                 }
                 publishTranscript()
                 appendToolImages(round, outcomes)
@@ -562,6 +597,14 @@ internal class AgentLoop(
         if (message.toolCalls.isNotEmpty()) return
         val content = message.textContent.trim()
         if (content.isNotBlank() && content != "null") return
+        // 只有「产生了思考却没有正文」的正常结束才走纠偏预算；纯空响应（无思考）保持上游语义，
+        // 直接按 MODEL_EMPTY_RESPONSE 失败——给一个什么都没想的回合重试没有意义。
+        if (response.stopReason == AssistantStopReason.END_TURN &&
+            emptyRoundStreak <= MAX_EMPTY_ROUND_NUDGES &&
+            message.reasoningContent.isNotBlank()
+        ) {
+            return
+        }
         throw when (response.stopReason) {
             AssistantStopReason.OUTPUT_LIMIT ->
                 AgentModelFailure(
@@ -890,9 +933,12 @@ internal class AgentLoop(
                 .put("code", code)
                 .put("message", message)
                 .toString(),
-            sensitive = AgentSensitiveToolPolicy.isSensitive(toolCall.name),
+            // 被拒调用一律保守脱敏：未执行拿不到结果的动态敏感标记（如 set_device_state 的
+            // mobile_data/night_light 分支），仅按名单判会三连穿透（不脱敏落盘→prune 不命中→
+            // 压缩判定不命中），原始参数永久留在模型可见历史。
+            sensitive = true,
         )
-        if (result.sensitive) sensitiveToolCallIds += toolCall.id
+        sensitiveToolCallIds += toolCall.id
         emitToolFinished(round, toolCall, result)
         return ToolOutcome(toolCall, result)
     }
@@ -1136,6 +1182,9 @@ internal class AgentLoop(
         private const val REPEAT_BREAKER_FORCE_WRAP_UP = 6
     }
 }
+
+/** L0 豁免：这几个工具的结果要完整返回，不能被入口压缩切掉。 */
+private val MEMORY_READ_RESULT_TOOLS = setOf("memory_get", "character_memory_get")
 
 /** 单请求观察图片张数上限（与跨进程图片传输上限一致）。 */
 private const val MAX_REQUEST_IMAGES = 8

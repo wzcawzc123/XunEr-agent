@@ -10,7 +10,7 @@ internal object AgentFileVisionToolCatalog {
             AgentToolSchema.function(
                 name = "read_image",
                 description = "读取用户指定路径或系统相册 URI 中的一张图片，并作为视觉输入提供给模型。" +
-                    "同一轮最多调用 3 张；并行调用时各自独立返回，模型可一次观察多张图片后再继续。" +
+                    "单轮累计受图片预算限制，超出部分会被截断并在结果中逐张列出。" +
                     "show_to_user 决定这张图要不要给用户看：" +
                     "true 外露成可点开、可保存的图片卡片；false 只你自己看，不进对话。",
                 parameters = JSONObject()
@@ -42,7 +42,7 @@ internal object AgentFileVisionToolCatalog {
             AgentToolSchema.function(
                 name = "read_images",
                 description = "一次读取多张图片作为视觉输入，按 paths 顺序全部交给模型。" +
-                    "同一轮最多调用 2 次本工具（即最多 12 张）。" +
+                    "单次最多 6 张；多次调用累计受图片预算限制，超出会截断并在结果中逐张列出。" +
                     "show_to_user 作用于整批：true 时多张图合成一个可翻页的牌堆卡片；false 只你自己看。" +
                     "部分图片读取失败时其余照常返回，失败原因在结果里逐张注明。",
                 parameters = JSONObject()

@@ -11,8 +11,9 @@ class AgentFileVisionToolCatalogTest {
     fun readImageFollowsFileToolsInsteadOfPersonalDataReads() {
         assertFalse("read_image" in names(terminalTools = false, sensitiveReads = true))
         assertTrue("read_image" in names(terminalTools = true, sensitiveReads = false))
-        assertTrue(readImageDescription().contains("同一轮最多调用 3 张"))
-        assertTrue(readImageDescription().contains("多张图片后再继续"))
+        // 代码里没有「按轮计数」的限制，文案不得承诺（ac114a29 修的正是这个）。
+        assertFalse(readImageDescription().contains("同一轮最多调用"))
+        assertTrue(readImageDescription().contains("图片预算"))
     }
 
     @Test
@@ -61,8 +62,9 @@ class AgentFileVisionToolCatalogTest {
             .first { it.getJSONObject("function").getString("name") == "read_images" }
             .getJSONObject("function")
             .getString("description")
-        assertTrue(description.contains("同一轮最多调用 2 次本工具"))
-        assertTrue(description.contains("12 张"))
+        assertFalse(description.contains("同一轮最多调用"))
+        assertTrue(description.contains("单次最多 6 张"))
+        assertTrue(description.contains("牌堆"))
         assertTrue(description.contains("牌堆"))
     }
 
