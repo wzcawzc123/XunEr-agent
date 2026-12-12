@@ -1195,43 +1195,59 @@ internal fun AgentChatBottomBar(
                 .fillMaxWidth()
                 .horizontalCutoutPadding(),
         ) {
-            AgentChatInputBar(
-                input = input,
-                isCompacting = isCompacting,
-                contextUsage = contextUsage,
-                showContextUsage = showContextUsage,
-                isStreaming = isStreaming,
-                reasoningEffort = reasoningEffort,
-                availableReasoningEfforts = availableReasoningEfforts,
-                pendingImages = pendingImages,
-                pendingFileReferences = pendingFileReferences,
-                queuedMessages = queuedMessages,
-                inputSyncVersion = inputSyncVersion,
-                focusInputOnSync = focusInputOnSync,
-                isEditingMessage = messageEdit != null,
-                editHasLaterTurns = messageEdit?.hasLaterTurns == true,
-                preserveFollowingMessages = messageEdit?.preserveFollowingMessages == true,
-                onSubmit = onSubmit,
-                onInterruptAndSubmit = onInterruptAndSubmit,
-                onSteerQueuedMessage = onSteerQueuedMessage,
-                onRecallQueuedMessage = onRecallQueuedMessage,
-                onRemoveQueuedMessage = onRemoveQueuedMessage,
-                onReasoningEffortChange = onReasoningEffortChange,
-                onCompactContext = onCompactContext,
-                canCompactContext = canCompactContext,
-                compactionCount = compactionCount,
-                onShowCompactionHistory = onShowCompactionHistory,
-                onStop = onStop,
-                onAttachImage = onAttachImage,
-                onRemoveImage = onRemoveImage,
-                onAttachFiles = onAttachFiles,
-                onAttachFolder = onAttachFolder,
-                onAttachFilePath = onAttachFilePath,
-                onRemoveFileReference = onRemoveFileReference,
-                onCancelMessageEdit = onCancelMessageEdit,
-                glassBackdrop = glassBackdrop,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // 这层 Column 承载四项约束，缺一不可：
+            //   widthIn(max = MaxChatContentWidth) 宽屏下不让输入器铺满整条（否则平板上一路顶到边）
+            //   align(BottomCenter)                底部居中
+            //   windowInsetsPadding(bottomBarInsets) 底部安全区
+            //   padding(...)                       四周内边距
+            // 6.2.0 逐条重放时把整层删掉了，输入器直接 fillMaxWidth 挂在 Box 上，
+            // 于是平板上输入胶囊贴左、无内边距、无安全区，看起来像被压成一条。
+            Column(
+                modifier = Modifier
+                    .widthIn(max = MaxChatContentWidth)
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(bottomBarInsets)
+                    .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
+            ) {
+                AgentChatInputBar(
+                    input = input,
+                    isCompacting = isCompacting,
+                    contextUsage = contextUsage,
+                    showContextUsage = showContextUsage,
+                    isStreaming = isStreaming,
+                    reasoningEffort = reasoningEffort,
+                    availableReasoningEfforts = availableReasoningEfforts,
+                    pendingImages = pendingImages,
+                    pendingFileReferences = pendingFileReferences,
+                    queuedMessages = queuedMessages,
+                    inputSyncVersion = inputSyncVersion,
+                    focusInputOnSync = focusInputOnSync,
+                    isEditingMessage = messageEdit != null,
+                    editHasLaterTurns = messageEdit?.hasLaterTurns == true,
+                    preserveFollowingMessages = messageEdit?.preserveFollowingMessages == true,
+                    onSubmit = onSubmit,
+                    onInterruptAndSubmit = onInterruptAndSubmit,
+                    onSteerQueuedMessage = onSteerQueuedMessage,
+                    onRecallQueuedMessage = onRecallQueuedMessage,
+                    onRemoveQueuedMessage = onRemoveQueuedMessage,
+                    onReasoningEffortChange = onReasoningEffortChange,
+                    onCompactContext = onCompactContext,
+                    canCompactContext = canCompactContext,
+                    compactionCount = compactionCount,
+                    onShowCompactionHistory = onShowCompactionHistory,
+                    onStop = onStop,
+                    onAttachImage = onAttachImage,
+                    onRemoveImage = onRemoveImage,
+                    onAttachFiles = onAttachFiles,
+                    onAttachFolder = onAttachFolder,
+                    onAttachFilePath = onAttachFilePath,
+                    onRemoveFileReference = onRemoveFileReference,
+                    onCancelMessageEdit = onCancelMessageEdit,
+                    glassBackdrop = glassBackdrop,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
