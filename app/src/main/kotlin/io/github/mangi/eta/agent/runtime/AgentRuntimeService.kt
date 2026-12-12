@@ -662,13 +662,42 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     ) {
         runCatching {
             val msg = Message.obtain(null, AgentRuntimeWire.MSG_EVENT)
-            msg.data = AgentRuntimeWire.eventToBundle(event)
-            target?.send(msg)
+            // 正文走文件通道：单条事件超 Binder 事务上限时不再整条丢失。
+            msg.data = AgentRuntimeWire.eventToBundle(event, cacheDir)
+            AgentWireText.send(target, msg)
         }.onFailure { throwable ->
-            AndroidAgentLogger.warnThrottled("runtime_event_delivery_failed") {
-                "Agent runtime event delivery failed: type=${throwable.safeLogType()}"
-            }
+            // 不再静默：丢事件会让 UI 正文永久缺一段，必须留下可定位的记录。
+            // 这里用非节流日志，因为每次丢失都是真实的内容缺口。
+            AndroidAgentLogger.warn(
+                "runtime_event_delivery_failed type=${event.safeEventType()} " +
+                    "cause=${throwable.safeLogType()}"
+            )
         }
+    }
+
+    /** 事件类型的安全标识，仅用于日志，不含正文。 */
+    private fun AgentEvent.safeEventType(): String = when (this) {
+        is AgentEvent.RunFinished -> "run_finished"
+        is AgentEvent.RunFailed -> "run_failed"
+        is AgentEvent.AssistantBlockDelta -> "assistant_block_delta"
+        is AgentEvent.AssistantBlockEnd -> "assistant_block_end"
+        is AgentEvent.AssistantBlockStart -> "assistant_block_start"
+        is AgentEvent.AssistantReceived -> "assistant_received"
+        is AgentEvent.ToolStarted -> "tool_started"
+        is AgentEvent.ToolFinished -> "tool_finished"
+        is AgentEvent.ToolImagesAttached -> "tool_images_attached"
+        is AgentEvent.SubagentProgress -> "subagent_progress"
+        is AgentEvent.HostedToolStarted -> "hosted_tool_started"
+        is AgentEvent.HostedToolFinished -> "hosted_tool_finished"
+        is AgentEvent.UsageReceived -> "usage_received"
+        is AgentEvent.RoundStarted -> "round_started"
+        is AgentEvent.RunStarted -> "run_started"
+        is AgentEvent.ProviderRequestStarted -> "provider_request_started"
+        is AgentEvent.ProviderResponseStarted -> "provider_response_started"
+        is AgentEvent.ContextCompaction -> "context_compaction"
+        is AgentEvent.ModelRetryScheduled -> "model_retry_scheduled"
+        is AgentEvent.UserSupplementReceived -> "user_supplement_received"
+        is AgentEvent.GuiControlChanged -> "gui_control_changed"
     }
 
     private fun dispatchResultIo(block: () -> Unit) {

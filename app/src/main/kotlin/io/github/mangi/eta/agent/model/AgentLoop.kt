@@ -385,7 +385,13 @@ internal class AgentLoop(
                     val fallbackText = assistantMessage.textContent.trim().takeIf { it.isNotBlank() && it != "null" }
                         ?: "已达到单次执行预算（$forcedWrapUpReason），请结合已完成的工具步骤或通过 resume 继续推进。"
                     val mergedSources = CitationFormatter.merge(retainedTurnSources + fetchedWebSources, searchedWebSources)
-                    onEvent(AgentEvent.RunFinished(round = round, contentChars = fallbackText.length))
+                    onEvent(
+                        AgentEvent.RunFinished(
+                            round = round,
+                            contentChars = fallbackText.length,
+                            finalContent = fallbackText,
+                        ),
+                    )
                     return Result(
                         content = fallbackText,
                         reasoningContent = reasoningSnapshot(),
@@ -525,7 +531,13 @@ internal class AgentLoop(
                 // 静默返回空正文会让用户以为「点了没反应」；给一句解释，进度仍完整保留。
                 // 结束原因一并带上：没有它，排查「模型为什么没出正文」只能看到固定文案。
                 val fallback = emptyRoundFallback(assistantMessage.rawStopReason)
-                onEvent(AgentEvent.RunFinished(round = round, contentChars = fallback.length))
+                onEvent(
+                    AgentEvent.RunFinished(
+                        round = round,
+                        contentChars = fallback.length,
+                        finalContent = fallback,
+                    ),
+                )
                 return Result(
                     content = fallback,
                     reasoningContent = reasoningSnapshot(),
@@ -553,7 +565,13 @@ internal class AgentLoop(
             publishTranscript()
             if (purpose.allowsTools) context.compact(final = true)
             val allSources = CitationFormatter.merge(retainedTurnSources + fetchedWebSources, searchedWebSources)
-            onEvent(AgentEvent.RunFinished(round = round, contentChars = content.length))
+            onEvent(
+                AgentEvent.RunFinished(
+                    round = round,
+                    contentChars = content.length,
+                    finalContent = content,
+                ),
+            )
             return Result(
                 content = content,
                 reasoningContent = reasoningSnapshot(),
@@ -858,12 +876,11 @@ internal class AgentLoop(
     }
 
     /** 空回合预算用尽后的收尾正文；带结束原因便于排查。 */
-    private fun emptyRoundFallback(rawStopReason: String): String =
-        if (rawStopReason.isBlank()) {
-            EMPTY_ROUND_FALLBACK
-        } else {
-            EMPTY_ROUND_FALLBACK + "\n\n（模型结束原因：$rawStopReason）"
-        }
+    private fun emptyRoundFallback(rawStopReason: String): String {
+        // 措辞固定为「服务商结束原因」：排查时用户要区分「模型没写」与「服务商给了什么 reason」。
+        val reason = rawStopReason.takeIf { it.isNotBlank() } ?: return EMPTY_ROUND_FALLBACK
+        return "$EMPTY_ROUND_FALLBACK\n\n（服务商结束原因：$reason）"
+    }
 
     private fun executeTool(
         round: Int,

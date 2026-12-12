@@ -250,9 +250,13 @@ internal object OpenAiResponsesStream {
                         "function_call" -> toolCalls[itemId]?.let { call ->
                             call.callId = item.optString("call_id").ifBlank { call.callId }
                             call.name = item.optString("name").ifBlank { call.name }
-                            if (item.has("arguments")) {
+                            // 与 function_call_arguments.done 同口径：空白终态不得清空已累计的增量。
+                            // 兼容端点会在 output_item.done 里回一个空 arguments，无保护地覆盖
+                            // 会把完整参数静默变成 {}（上游 #352 同类）。
+                            val itemArguments = item.optString("arguments")
+                            if (item.has("arguments") && itemArguments.isNotBlank()) {
                                 call.arguments.clear()
-                                call.arguments.append(item.optString("arguments"))
+                                call.arguments.append(itemArguments)
                             }
                             if (!call.ended) {
                                 call.ended = true
@@ -310,12 +314,15 @@ internal object OpenAiResponsesStream {
         val terminalOutput = finalResponse.optJSONArray("output")
         val hasTerminalOutput = terminalOutput != null && terminalOutput.length() > 0
         val output = terminalOutput ?: JSONArray()
+        // 流式阶段已累计的参数，按 callId 建索引；终态 arguments 空白时用它兜底。
+        val streamedArgumentsByCallId = toolCalls.values
+            .associate { call -> call.callId to call.arguments.toString() }
         val finalResult = if (terminalType == "response.completed" && !hasTerminalOutput) {
             // 部分兼容接口只流式下发正文，终态 output 为空。这里只恢复本轮已经收到的
             // 标准增量；不对非空终态做字段级拼补，也不把本地结果冒充为 opaque items。
             finalOutputFromStream(streamedText, streamedReasoning, toolCalls.values)
         } else {
-            extractFinalOutput(output)
+            extractFinalOutput(output, streamedArgumentsByCallId)
         }
 
         fun reconcileFinalPart(part: FinalContentPart) {
@@ -445,7 +452,17 @@ internal object OpenAiResponsesStream {
         contentParts = emptyList(),
     )
 
-    private fun extractFinalOutput(output: JSONArray): FinalOutput {
+    /**
+     * 终态 output 解析。
+     *
+     * [streamedArgumentsByCallId] 是本轮流式阶段已累计的工具参数：兼容端点会在
+     * `response.completed.output[].arguments` 里回空串，此时必须用流式累计值兜底，
+     * 否则完整参数会被 `ifBlank { "{}" }` 静默变成 `{}`（上游 #352 同类问题）。
+     */
+    private fun extractFinalOutput(
+        output: JSONArray,
+        streamedArgumentsByCallId: Map<String, String> = emptyMap(),
+    ): FinalOutput {
         val text = StringBuilder()
         val reasoning = StringBuilder()
         val calls = mutableListOf<FinalFunctionCall>()
@@ -531,12 +548,20 @@ internal object OpenAiResponsesStream {
                         )
                     }
                 }
-                "function_call" -> calls += FinalFunctionCall(
-                    itemId = item.optString("id").ifBlank { "item_$index" },
-                    callId = item.optString("call_id").ifBlank { "tool_call_$index" },
-                    name = item.optString("name").ifBlank { "unknown_tool" },
-                    arguments = item.optString("arguments").ifBlank { "{}" },
-                )
+                "function_call" -> {
+                    val callId = item.optString("call_id").ifBlank { "tool_call_$index" }
+                    // 终态参数空白时回退到流式累计值；两者都空才用 "{}"。
+                    val terminalArguments = item.optString("arguments")
+                    val resolvedArguments = terminalArguments.ifBlank {
+                        streamedArgumentsByCallId[callId].orEmpty()
+                    }.ifBlank { "{}" }
+                    calls += FinalFunctionCall(
+                        itemId = item.optString("id").ifBlank { "item_$index" },
+                        callId = callId,
+                        name = item.optString("name").ifBlank { "unknown_tool" },
+                        arguments = resolvedArguments,
+                    )
+                }
             }
         }
         return FinalOutput(

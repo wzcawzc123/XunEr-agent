@@ -216,7 +216,12 @@ internal object AgentConversationCodec {
                     target.put("reasoning_content", message.reasoningContent)
                 }
                 if (message.toolCallsJson.isNotBlank()) {
-                    target.put("tool_calls", JSONTokener(message.toolCallsJson).nextValue())
+                    // 出口兜底：旧脱敏占位必须在这里统一摘掉，否则会以参数格式进模型可见请求，
+                    // 弱模型照着这个形状生成重放（上游 Issue #323）。这个调用点在 6.2.0 重放时丢过一次。
+                    target.put(
+                        "tool_calls",
+                        normalizeRedactedToolCalls(JSONTokener(message.toolCallsJson).nextValue()),
+                    )
                 }
             }
 
@@ -260,7 +265,14 @@ internal object AgentConversationCodec {
         return when (source) {
             is AgentMessage.ToolResult ->
                 if (source.toolCallId in sensitiveToolCallIds) {
-                    source.copy(content = SENSITIVE_TOOL_OMITTED_TEXT, images = emptyList())
+                    if (rejectedErrorCode(source.content) != null) {
+                        // 被拒调用保留错误码与 message 供排障；只有成功结果才整体省略。
+                        // 少了这个分支，pruneSensitiveToolCalls 就永远拿不到 code，
+                        // 「上次被拒、错误码为何」这条跨回合提示会彻底消失（6.2.0 重放时丢过一次）。
+                        source.copy(images = emptyList())
+                    } else {
+                        source.copy(content = SENSITIVE_TOOL_OMITTED_TEXT, images = emptyList())
+                    }
                 } else {
                     source
                 }

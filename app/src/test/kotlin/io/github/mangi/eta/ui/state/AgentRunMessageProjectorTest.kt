@@ -834,4 +834,79 @@ class AgentRunMessageProjectorTest {
         assertEquals(completed, (finishedValid.last() as ToolActivityMessageUi).command)
         assertSame(finishedValid, projector.applyEvent(runId, progressEvent, finishedValid))
     }
+
+    @Test
+    fun runFinishedRepairsTextWhenStreamingDeltasWereLost() {
+        // 单块正文 + 流式增量全丢：界面只剩半截，收尾必须用最终正文补齐。
+        val projector = AgentRunMessageProjector { 1_000L }
+        var messages = projector.appendTextDelta("run", 1, 0, "前半段。", emptyList())
+        // 模拟后半段的 delta 事件因为 Binder 事务超限整条丢失（没有任何事件到达 UI）
+        messages = projector.applyEvent(
+            "run",
+            AgentEvent.RunFinished(round = 1, contentChars = 20, finalContent = "前半段。后半段。"),
+            messages,
+        )
+        val text = messages.filterIsInstance<AgentMessageUi>().single()
+        assertEquals("收尾未用最终正文校正，丢失的正文没有补回", "前半段。后半段。", text.content)
+        assertFalse(text.isStreaming)
+    }
+
+    @Test
+    fun runFinishedKeepsTextWhenNothingWasLost() {
+        // 正文完整时不改动内容（只做 trimEnd 与定稿）。
+        val projector = AgentRunMessageProjector { 1_000L }
+        var messages = projector.appendTextDelta("run", 1, 0, "完整正文", emptyList())
+        messages = projector.applyEvent(
+            "run",
+            AgentEvent.RunFinished(round = 1, contentChars = 4, finalContent = "完整正文"),
+            messages,
+        )
+        assertEquals("完整正文", messages.filterIsInstance<AgentMessageUi>().single().content)
+    }
+
+    @Test
+    fun runFinishedRepairsLastBlockOnlyWhenItIsPrefixOfFinalContent() {
+        // 多块：只补最后一个块，且必须是最终正文的前缀；不得覆盖前面的块。
+        val projector = AgentRunMessageProjector { 1_000L }
+        var messages = projector.appendTextDelta("run", 1, 0, "第一块。", emptyList())
+        messages = projector.appendTextDelta("run", 1, 1, "第二块前段。", messages)
+        messages = projector.applyEvent(
+            "run",
+            AgentEvent.RunFinished(round = 1, contentChars = 20, finalContent = "第二块前段。第二块后段。"),
+            messages,
+        )
+        val texts = messages.filterIsInstance<AgentMessageUi>()
+        assertEquals("前面的正文块不应被改动", "第一块。", texts[0].content)
+        assertEquals("最后一块应补齐", "第二块前段。第二块后段。", texts[1].content)
+    }
+
+    @Test
+    fun runFinishedLeavesBlocksUntouchedWhenFinalContentDoesNotMatch() {
+        // 最终正文与最后一块不是前缀关系（例如被别的机制改写），保持原样，不做猜测性覆盖。
+        val projector = AgentRunMessageProjector { 1_000L }
+        var messages = projector.appendTextDelta("run", 1, 0, "第一块。", emptyList())
+        messages = projector.appendTextDelta("run", 1, 1, "原样保留。", messages)
+        messages = projector.applyEvent(
+            "run",
+            AgentEvent.RunFinished(round = 1, contentChars = 8, finalContent = "完全不同的内容"),
+            messages,
+        )
+        val texts = messages.filterIsInstance<AgentMessageUi>()
+        assertEquals("第一块。", texts[0].content)
+        assertEquals("不匹配时不得覆盖", "原样保留。", texts[1].content)
+    }
+
+    @Test
+    fun runFinishedWithoutFinalContentFallsBackToOldBehaviour() {
+        // 旧版 Runtime 不发 finalContent：行为必须与改动前一致，不能因为新字段缺失就清空正文。
+        val projector = AgentRunMessageProjector { 1_000L }
+        var messages = projector.appendTextDelta("run", 1, 0, "旧版正文", emptyList())
+        messages = projector.applyEvent(
+            "run",
+            AgentEvent.RunFinished(round = 1, contentChars = 4),
+            messages,
+        )
+        assertEquals("旧版 Runtime 兼容性被破坏", "旧版正文", messages.filterIsInstance<AgentMessageUi>().single().content)
+    }
+
 }

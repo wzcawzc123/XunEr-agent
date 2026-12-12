@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model.provider.gemini
 import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.AgentUserTurnOrigin
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.GeminiEndpointMode
 import org.json.JSONArray
@@ -42,6 +43,14 @@ internal class GeminiToolImageRequestTest {
             toolCalls = listOf(toolCall()),
             stopReason = io.github.mangi.eta.agent.model.provider.AssistantStopReason.TOOL_USE,
             rawStopReason = "tool_calls",
+        )
+
+    /** 工具结果消息；原生 parts 缺失时图片只能靠 toolResultImages 旁路送出。 */
+    private fun toolResultMessage(): AgentMessage.ToolResult =
+        AgentMessage.ToolResult(
+            toolCallId = "call-1",
+            content = """{"ok":true}""",
+            toolName = "read_image",
         )
 
     private fun imageObservation(vararg markers: String): AgentMessage.User =
@@ -129,5 +138,28 @@ internal class GeminiToolImageRequestTest {
         listOf("STE=", "MkI=", "M1g=").forEach { marker ->
             assertTrue("Vertex 丢失观察图片 $marker", body.contains(marker))
         }
+    }
+
+@Test
+    fun vertexOrphanToolResultImagesStillReachTheModel() {
+        // 原生 parts 缺失（无法回挂 functionResponse）时，图片仍须以用户回合送出，不得静默丢。
+        val messages = listOf(
+            AgentMessage.userText("读图"),
+            toolAssistant(),
+            toolResultMessage(),
+        )
+        val toolResultImages = mapOf(
+            "call-1" to listOf(
+                AgentModelClient.ModelImage(
+                    reference = "data:image/png;base64,STE=",
+                    mimeType = "image/png",
+                    bytes = 4,
+                ),
+            ),
+        )
+        val body = VertexGenerateContentRequest
+            .build(config(ProviderTypes.GEMINI), messages, emptyList(), ProviderRequestPurpose.CHAT, toolResultImages)
+            .toString()
+        assertTrue("Vertex 孤儿工具图片被静默丢弃", body.contains("STE="))
     }
 }

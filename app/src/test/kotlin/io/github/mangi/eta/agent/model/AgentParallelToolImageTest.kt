@@ -230,4 +230,56 @@ internal class AgentParallelToolImageTest {
         assertTrue(request.contains("U0lOR0xF"))
         assertFalse("单图不应触发省略提示", request.contains("已省略"))
     }
+
+@Test
+    fun trailingRepeatNudgeDoesNotDemoteParallelToolImages() {
+        // 三个同名同参的并行 read_image 会触发重复调用提醒（_eta_nudge，只随下一轮请求发出、
+        // 排在观察消息之后）。历史 bug：Gemini 系请求编码把它误判为真实用户回合起点，
+        // 把其之前的整批工具图片降级成纯文本历史。此测试端到端锁死「图片必须活到请求编码后」。
+        val identicalCalls = listOf("c1", "c2", "c3")
+        val provider = RecordingProvider(
+            false,
+            listOf(assistantWithCalls(identicalCalls, arguments = "{\"path\":\"/img/same\"}"), assistantStop()),
+        )
+        AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "读图",
+            toolExecutor = AgentModelClient.ToolExecutor { call ->
+                AgentModelClient.ToolResult(
+                    content = JSONObject().put("ok", true).put("tool", "read_image")
+                        .put("path", "/img/same").put("image_attached", true).toString(),
+                    images = listOf(
+                        AgentModelClient.ModelImage(
+                            reference = imagesByCall.getValue(call.id),
+                            mimeType = "image/png",
+                            bytes = 4,
+                            source = "tool_read_image",
+                        ),
+                    ),
+                )
+            },
+            provider = provider,
+        )
+        val request = provider.requests[1]
+        assertTrue(
+            "重复调用提醒未触发，测试场景失效",
+            request.any { it is AgentMessage.User && it.origin == AgentUserTurnOrigin.NUDGE },
+        )
+        val encoded = io.github.mangi.eta.agent.model.provider.gemini.GeminiInteractionsRequest
+            .build(
+                AgentModelClient.ModelConfig(
+                    providerType = io.github.mangi.eta.data.model.ProviderTypes.GEMINI,
+                    baseUrl = "https://example.invalid",
+                    apiKey = "test",
+                    model = "gemini-test",
+                    systemPrompt = "",
+                    reasoningEffort = io.github.mangi.eta.data.model.ReasoningEffort.DEFAULT,
+                ),
+                request,
+            )
+            .toString()
+        markers.forEach { marker ->
+            assertTrue("尾随提醒导致并行工具图片被降级：缺少 $marker", encoded.contains(marker))
+        }
+    }
 }

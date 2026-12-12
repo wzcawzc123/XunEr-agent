@@ -247,10 +247,19 @@ internal sealed interface AgentEvent {
 
     data class RunFinished(
         val round: Int,
-        val contentChars: Int
+        val contentChars: Int,
+        /**
+         * 本轮最终正文。可为 null（旧版 Runtime 不发送）。
+         *
+         * 存在的理由：流式 delta 与 block_end 都可能因为单条事件过大而传不过去，
+         * 一旦丢事件，UI 侧累加的正文就永久缺一段，且无法自愈。这里补一份完整正文，
+         * 让 UI 在收尾时以它为准做校正，把丢失的片段补回来。
+         */
+        val finalContent: String? = null,
     ) : AgentEvent {
         override fun toLogLine(): String =
-            "run_finished round=$round, content_chars=$contentChars"
+            "run_finished round=$round, content_chars=$contentChars, " +
+                "final_chars=${finalContent?.length ?: -1}"
     }
 
     data class RunFailed(

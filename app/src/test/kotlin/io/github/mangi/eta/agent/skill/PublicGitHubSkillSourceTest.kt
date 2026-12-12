@@ -15,7 +15,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeNoException
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -145,11 +144,10 @@ class PublicGitHubSkillSourceTest {
     fun `download cache rejects directory symlink`() {
         val external = temporaryFolder.newFolder("external-cache")
         val cacheDirectory = File(temporaryFolder.root, "skill-github")
-        try {
-            Files.createSymbolicLink(cacheDirectory.toPath(), external.toPath())
-        } catch (error: Exception) {
-            assumeNoException(error)
-        }
+        // 这里曾经是 assumeNoException：建链接失败就整条用例静默跳过。
+        // 后果是「缓存目录拒绝符号链接」这条安全断言在多数 CI 环境里从没真正跑过。
+        // 现在改成硬失败——建不出符号链接说明测试环境不成立，应当显式暴露而不是悄悄放过。
+        Files.createSymbolicLink(cacheDirectory.toPath(), external.toPath())
         val source = PublicGitHubSkillSource(
             temporaryFolder.root,
             fakeClient { request -> jsonResponse(request, commitJson()) },

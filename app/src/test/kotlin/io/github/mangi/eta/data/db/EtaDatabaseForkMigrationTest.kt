@@ -152,4 +152,38 @@ class EtaDatabaseForkMigrationTest {
     private companion object {
         const val DATABASE_NAME = "eta.db"
     }
+
+@Test
+    fun upgradingFromReleased38CreatesSubagentSessionsTable() = runBlocking(Dispatchers.IO) {
+        val db = EtaDatabase.get(context).openHelper.writableDatabase
+        db.execSQL(
+            "INSERT INTO conversations " +
+                "(id, title, thinking_enabled, history_json, applied_runtime_run_ids_json, created_at, updated_at) " +
+                "VALUES ('conv-38', '六点零的会话', 0, '[]', '[]', 500, 600)",
+        )
+        // 6.0.0 的库里没有这张表，连同它的索引与触发器一起抹掉
+        db.execSQL("DROP TRIGGER IF EXISTS conversations_subagent_cleanup")
+        db.execSQL("DROP TRIGGER IF EXISTS subagent_sessions_text_cleanup")
+        db.execSQL("DROP TABLE IF EXISTS subagent_sessions")
+        EtaDatabase.closeForTests()
+        setUserVersion(38)
+
+        // 6.1.0 会在这一步抛异常（Cannot create an instance of class …）
+        val reopened = EtaDatabase.get(context)
+        reopened.openHelper.readableDatabase.query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'subagent_sessions'",
+        ).use { assertTrue("38→39 迁移未补建 subagent_sessions", it.moveToFirst()) }
+
+        // 老数据必须还在
+        reopened.openHelper.readableDatabase.query(
+            "SELECT title FROM conversations WHERE id = 'conv-38'",
+        ).use {
+            assertTrue("迁移后会话丢失", it.moveToFirst())
+            assertEquals("六点零的会话", it.getString(0))
+        }
+        assertEquals(
+            EtaDatabase.SCHEMA_VERSION,
+            reopened.openHelper.readableDatabase.version,
+        )
+    }
 }

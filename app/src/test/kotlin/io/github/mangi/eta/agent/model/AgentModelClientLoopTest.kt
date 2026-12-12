@@ -20,6 +20,7 @@ import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.model.provider.openai.OpenAiRequestMessages
 import io.github.mangi.eta.agent.model.provider.openai.ResponsesRequestBuilder
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
@@ -33,6 +34,8 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
+import io.github.mangi.eta.data.repository.AgentMemorySnapshot
 
 class AgentModelClientLoopTest {
     @Test
@@ -1063,12 +1066,13 @@ class AgentModelClientLoopTest {
         toolCalls: List<AgentModelClient.ToolCall> = emptyList(),
         reasoning: String = "",
         refusalExplanation: String? = null,
+        rawStopReason: String = finishReason,
     ): AgentMessage.Assistant = AgentMessage.assistant(
         content = content,
         reasoningContent = reasoning,
         toolCalls = toolCalls,
         stopReason = AssistantStopReason.fromWireValue(finishReason),
-        rawStopReason = finishReason,
+        rawStopReason = rawStopReason,
         refusalExplanation = refusalExplanation,
     )
 
@@ -1188,4 +1192,277 @@ class AgentModelClientLoopTest {
             )
         }
     }
+
+@Test
+    fun emptyRoundFallbackOmitsStopReasonNoteWhenProviderGivesNone() {
+        // 拿不到结束原因时必须逐字退回原兜底文案，不凭空造一个「结束原因」出来。
+        val provider = object : AgentProviderClient by ScriptedProvider(emptyList()) {
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                onEvent(ProviderEvent.RequestStarted)
+                // stopReason 仍是 END_TURN（否则 validateChatResponse 会直接判 MODEL_EMPTY_RESPONSE，
+                // 根本走不到兜底分支），只是拿不到原始结束原因字符串。
+                return ProviderResponse(
+                    assistant(finishReason = "stop", rawStopReason = "", reasoning = "只想没写"),
+                )
+            }
+        }
+        val loop = AgentLoop(
+            config = modelConfig(),
+            messages = mutableListOf<AgentMessage>(AgentMessage.userText("开始")),
+            tools = AgentToolDefinition.fromJsonArray(
+                AgentToolCatalog.build(terminalTools = false, browserTools = false),
+            ),
+            provider = provider,
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult("""{"ok":true}""") },
+            runController = AgentRunController(), traceFormatter = AgentTraceFormatter(),
+            onEvent = {}, modelRetry = AgentModelRetry { _, _ -> },
+            sessionId = "conversation-empty-round-no-reason",
+        )
+        val result = loop.run()
+        assertTrue(result.content.contains("思考"))
+        assertFalse(result.content.contains("服务商结束原因"))
+    }
+
+@Test
+    fun emptyRoundIsNudgedBeforeProducingText() {
+        val requests = mutableListOf<String>()
+        val provider = object : AgentProviderClient by ScriptedProvider(emptyList()) {
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                requests += request.messages.toString()
+                onEvent(ProviderEvent.RequestStarted)
+                return when (requests.size) {
+                    1 -> ProviderResponse(assistant(finishReason = "stop", reasoning = "只想没写"))
+                    2 -> ProviderResponse(assistant(content = "补上的正文", finishReason = "stop"))
+                    else -> error("纠偏后不应再有第三次请求")
+                }
+            }
+        }
+        val messages = mutableListOf<AgentMessage>(AgentMessage.userText("开始"))
+        val loop = AgentLoop(
+            config = modelConfig(), messages = messages,
+            tools = AgentToolDefinition.fromJsonArray(
+                AgentToolCatalog.build(terminalTools = false, browserTools = false),
+            ),
+            provider = provider,
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult("""{"ok":true}""") },
+            runController = AgentRunController(), traceFormatter = AgentTraceFormatter(),
+            onEvent = {}, modelRetry = AgentModelRetry { _, _ -> },
+            sessionId = "conversation-empty-round",
+        )
+        val result = loop.run()
+        assertEquals("补上的正文", result.content)
+        assertEquals(2, requests.size)
+        assertTrue(requests[1].contains("上一轮只产生了思考内容"))
+        // 纠偏话术只随请求发出，不写回持久历史（否则会污染后续上下文与缓存前缀）。
+        assertFalse(messages.toString().contains("上一轮只产生了思考内容"))
+    }
+
+@Test
+    fun emptyRoundsStopAfterNudgeBudgetWithoutFailingTheRun() {
+        val requests = mutableListOf<String>()
+        val provider = object : AgentProviderClient by ScriptedProvider(emptyList()) {
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                requests += request.messages.toString()
+                onEvent(ProviderEvent.RequestStarted)
+                return ProviderResponse(assistant(finishReason = "stop", reasoning = "只想没写"))
+            }
+        }
+        val messages = mutableListOf<AgentMessage>(AgentMessage.userText("开始"))
+        val events = mutableListOf<AgentEvent>()
+        val loop = AgentLoop(
+            config = modelConfig(), messages = messages,
+            tools = AgentToolDefinition.fromJsonArray(
+                AgentToolCatalog.build(terminalTools = false, browserTools = false),
+            ),
+            provider = provider,
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult("""{"ok":true}""") },
+            runController = AgentRunController(), traceFormatter = AgentTraceFormatter(),
+            onEvent = events::add, modelRetry = AgentModelRetry { _, _ -> },
+            sessionId = "conversation-empty-round-budget",
+        )
+        val result = loop.run()
+        // 1 次原始 + 2 次纠偏
+        assertEquals(3, requests.size)
+        // 不再静默返回空串：用户要能看到「只产生了思考」的解释，否则等同于点按无反应。
+        assertTrue(result.content.contains("思考"))
+        assertTrue(result.content.contains("继续"))
+        // 结束原因必须带上（finishReason = "stop"）：否则排查「为什么没出正文」只有固定文案。
+        assertTrue(result.content.contains("服务商结束原因：stop"))
+        assertEquals(
+            result.content.length,
+            events.filterIsInstance<AgentEvent.RunFinished>().single().contentChars,
+        )
+    }
+
+@Test
+    fun memoryGetResultIsNotCompressedByL0() {
+        val big = "记忆正文段落内容。".repeat(2_000)
+        val midProbe = big.substring(8000, 8100)
+        val memoryContext = AgentMemoryContextBuilder.build(
+            AgentMemorySnapshot(content = "# 核心记忆\n占位内容", revision = "r", byteSize = 100, lineCount = 2),
+            contextWindow = 128_000,
+        )
+        fun toolTextFromNextRequest(provider: ScriptedProvider): String {
+            val messages = provider.requests[1]
+            val tool = messages.lastOrNull { it is AgentMessage.ToolResult } as? AgentMessage.ToolResult
+                ?: error("第二轮请求中未找到 tool 结果消息")
+            return tool.content
+        }
+        val memoryProvider = ScriptedProvider(
+            assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("c1", "memory_get", """{"query":"x"}"""))),
+            assistant(content = "已读取", finishReason = "stop"),
+        )
+        AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "读记忆",
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult(big) },
+            memoryContext = memoryContext,
+            provider = memoryProvider,
+        )
+        val memoryToolText = toolTextFromNextRequest(memoryProvider)
+        assertTrue("memory_get 中段正文不得被裁掉: len=${memoryToolText.length}", memoryToolText.contains(midProbe))
+
+        val terminalProvider = ScriptedProvider(
+            assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("c2", "terminal", """{"command":"x"}"""))),
+            assistant(content = "已执行", finishReason = "stop"),
+        )
+        AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "执行",
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult(big) },
+            provider = terminalProvider,
+        )
+        val terminalToolText = toolTextFromNextRequest(terminalProvider)
+        assertFalse("terminal 结果应照常被 L0 压缩", terminalToolText.contains(midProbe))
+        assertTrue(terminalToolText.length < big.length)
+    }
+
+@Test
+    fun rejectedToolCallArgumentsAreRedactedInTranscript() {
+        // 被拒调用（TRUNCATED_TOOL_CALL）未执行拿不到动态敏感标记，参数必须保守脱敏：
+        // 否则原始参数穿透三道防线（脱敏→prune→压缩判定）永久留在模型可见历史。
+        val provider = ScriptedProvider(
+            assistant(
+                finishReason = "length",
+                toolCalls = listOf(toolCall("call-1", "set_device_state", """{"target":"location","enabled":true}""")),
+            ),
+            assistant(content = "已重新规划", finishReason = "stop"),
+        )
+        val result = AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "执行任务",
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult("unexpected") },
+            provider = provider,
+        )
+        val transcriptText = result.transcript.joinToString { it.toolCallsJson + it.content }
+        assertFalse("被拒调用的原始参数不得进入 transcript: $transcriptText", transcriptText.contains("location"))
+        assertTrue("被拒调用应被脱敏", transcriptText.contains("敏感参数未写入持久会话"))
+    }
+
+    @Test
+    fun l0CompactorIsActuallyWiredIntoTheToolResultPath() {
+        // 这条测的不是 compact() 的纯函数行为（那个另有测试），而是「它有没有被调用」。
+        // 6.2.0 重放时出过一次：函数定义还在、测试也全绿，但 AgentLoop 里没有调用点，
+        // 结果 L0 压缩整条链路静默失效，谁都没发现。纯函数测试抓不到这种情况。
+        val big = "工具输出正文。".repeat(3_000)
+        val midProbe = big.substring(10_000, 10_100)
+        val requests = mutableListOf<ProviderRequest>()
+        var step = 0
+        val provider = object : AgentProviderClient {
+            override val id: String = "scripted-l0"
+            override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, toolResultImages = true)
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                requests.add(request)
+                step += 1
+                return if (step == 1) {
+                    ProviderResponse(assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("c1", "terminal", """{"command":"x"}"""))))
+                } else {
+                    ProviderResponse(assistant(content = "完成", finishReason = "stop"))
+                }
+            }
+        }
+        AgentLoop(
+            config = modelConfig(),
+            messages = mutableListOf<AgentMessage>(AgentMessage.userText("执行")),
+            tools = AgentToolDefinition.fromJsonArray(
+                AgentToolCatalog.build(terminalTools = false, browserTools = false),
+            ),
+            provider = provider,
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult(big) },
+            runController = AgentRunController(),
+            traceFormatter = AgentTraceFormatter(),
+            onEvent = {},
+            modelRetry = AgentModelRetry { _, _ -> },
+            sessionId = "conversation-l0-wiring",
+        ).run()
+
+        val toolText = requests[1].messages
+            .lastOrNull { it is AgentMessage.ToolResult }?.let { (it as AgentMessage.ToolResult).content }
+            ?: error("第二轮请求中未找到 tool 结果消息")
+        assertFalse("L0 压缩未接线：超长工具输出原样进了历史", toolText.contains(midProbe))
+        assertTrue("L0 压缩后仍应保留可读摘要", toolText.isNotBlank())
+    }
+
+    @Test
+    fun usageGaugeIsActuallyWiredIntoTheToolResultPath() {
+        // 同理：usageGauge() 曾经存在、单测也过，但调用点丢了 → 模型永远拿不到真实用量，
+        // 只能按「对话很长」猜，于是出现「36% 说成 99%」这类编造。
+        val requests = mutableListOf<ProviderRequest>()
+        var step = 0
+        val provider = object : AgentProviderClient {
+            override val id: String = "scripted-gauge"
+            override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, toolResultImages = true)
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                requests.add(request)
+                step += 1
+                return if (step == 1) {
+                    onEvent(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 45_000)))
+                    ProviderResponse(assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("c1", "terminal", """{"command":"x"}"""))))
+                } else {
+                    ProviderResponse(assistant(content = "完成", finishReason = "stop"))
+                }
+            }
+        }
+        AgentLoop(
+            config = modelConfig().copy(contextWindow = 1_000_000),
+            messages = mutableListOf<AgentMessage>(AgentMessage.userText("执行")),
+            tools = AgentToolDefinition.fromJsonArray(
+                AgentToolCatalog.build(terminalTools = false, browserTools = false),
+            ),
+            provider = provider,
+            toolExecutor = AgentModelClient.ToolExecutor { AgentModelClient.ToolResult("短结果") },
+            runController = AgentRunController(),
+            traceFormatter = AgentTraceFormatter(),
+            onEvent = {},
+            modelRetry = AgentModelRetry { _, _ -> },
+            sessionId = "conversation-gauge-wiring",
+        ).run()
+
+        val toolText = requests[1].messages
+            .lastOrNull { it is AgentMessage.ToolResult }?.let { (it as AgentMessage.ToolResult).content }
+            ?: error("第二轮请求中未找到 tool 结果消息")
+        assertTrue("用量元信息未接线：真实用量没有注入工具结果", toolText.contains("4%") || toolText.contains("45"))
+        assertTrue("元信息应说明这是精确值", toolText.contains("精确值"))
+    }
+
 }

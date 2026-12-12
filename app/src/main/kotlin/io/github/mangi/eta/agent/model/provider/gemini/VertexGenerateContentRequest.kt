@@ -180,7 +180,14 @@ internal object VertexContentHistory {
                 ?.takeIf { it.toolCallId !in liveCalls }
                 ?.images
                 .orEmpty()
+            // 注意顺序：孤儿工具结果图片必须优先于「折叠成文本历史」处理。
+            // 原先的条件把「toolCallId 不在 liveCalls」且「图片非空」的情况排除在外，
+            // 于是它落进下面的 when 分支，被 `liveCalls.remove(callId) ?: continue` 直接丢弃——
+            // 像素就这么没了，而且没有任何报错。
+            val isOrphanToolImageResult =
+                message is AgentMessage.ToolResult && message.toolCallId !in liveCalls && orphanToolImages.isNotEmpty()
             if (
+                isOrphanToolImageResult ||
                 index < start ||
                 (message is AgentMessage.Assistant && nativeParts == null) ||
                 (message is AgentMessage.ToolResult && message.toolCallId !in liveCalls && orphanToolImages.isEmpty())

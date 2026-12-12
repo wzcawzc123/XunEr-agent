@@ -53,6 +53,20 @@ internal abstract class EtaDatabase : RoomDatabase() {
          */
         internal const val SCHEMA_VERSION = 39
 
+        /**
+         * 允许走破坏性重建（清库）的起始版本。
+         *
+         * 只有 1–5 这几个上游极早期版本没有迁移入口（[MIGRATIONS] 从 6→7 开始），
+         * 它们的结构已无法还原，保留清库兜底是唯一可行选择。
+         *
+         * 除此之外一律不兜底。原先用的是无条件的
+         * `fallbackToDestructiveMigration(dropAllTables = true)`，后果是任何
+         * 迁移缺口、任何降级安装都会**静默清空用户全部数据**——不崩溃、不报错，
+         * 用户只会发现「聊天记录没了」。改成白名单后，这些情况会让 Room 抛出
+         * 明确的 `IllegalStateException`：崩溃可见、可上报、可回滚版本。
+         */
+        private val DESTRUCTIVE_FALLBACK_VERSIONS = intArrayOf(1, 2, 3, 4, 5)
+
         @Volatile
         private var instance: EtaDatabase? = null
 
@@ -74,7 +88,10 @@ internal abstract class EtaDatabase : RoomDatabase() {
                             createSubagentCleanup(db)
                         }
                     })
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .fallbackToDestructiveMigrationFrom(
+                        dropAllTables = true,
+                        *DESTRUCTIVE_FALLBACK_VERSIONS,
+                    )
                     .build()
                     .also { instance = it }
             }
@@ -146,9 +163,13 @@ internal abstract class EtaDatabase : RoomDatabase() {
 
         /**
          * 列是否存在（PRAGMA table_info）；用于幂等地补列。
+         *
+         * 表不存在时直接返回 false，交由 [addColumnIfMissing] 跳过——不要在这里
+         * 建表，建表是调用方显式声明的责任。
          */
-        private fun androidx.sqlite.db.SupportSQLiteDatabase.hasColumn(table: String, column: String): Boolean =
-            query("PRAGMA table_info($table)").use { cursor ->
+        private fun androidx.sqlite.db.SupportSQLiteDatabase.hasColumn(table: String, column: String): Boolean {
+            if (!hasTable(this, table)) return false
+            return query("PRAGMA table_info($table)").use { cursor ->
                 var found = false
                 while (cursor.moveToNext()) {
                     if (cursor.getString(1) == column) {
@@ -158,12 +179,16 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 }
                 found
             }
+        }
 
         private fun androidx.sqlite.db.SupportSQLiteDatabase.addColumnIfMissing(
             table: String,
             column: String,
             definition: String,
         ) {
+            // 表不存在时补列没有意义，也不该让整条迁移失败；缺表由收敛器里显式的
+            // CREATE TABLE IF NOT EXISTS 负责，这里的静默跳过不会掩盖问题。
+            if (!hasTable(this, table)) return
             if (!hasColumn(table, column)) execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
         }
 

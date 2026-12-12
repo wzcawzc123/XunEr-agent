@@ -8,7 +8,6 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeNoException
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -123,11 +122,8 @@ class SkillRuntimeTest {
             "---\nname: external-skill\ndescription: Must remain outside.\n---\n"
         )
         val link = File(skillsRoot, "linked-skill")
-        try {
-            Files.createSymbolicLink(link.toPath(), externalRoot.toPath())
-        } catch (error: Exception) {
-            assumeNoException(error)
-        }
+        // 同上：建链接失败不再静默跳过，否则「扫描不跟随目录符号链接」等于没测。
+        Files.createSymbolicLink(link.toPath(), externalRoot.toPath())
         val service = SkillIndexService(
             context = RuntimeEnvironment.getApplication(),
             skillsRoot = skillsRoot,
@@ -149,11 +145,8 @@ class SkillRuntimeTest {
             "---\nname: linked-file\ndescription: Must not be indexed.\n---\n"
         )
         val linkedRoot = File(skillsRoot, "linked-file").also { it.mkdirs() }
-        try {
-            Files.createSymbolicLink(File(linkedRoot, "SKILL.md").toPath(), externalFile.toPath())
-        } catch (error: Exception) {
-            assumeNoException(error)
-        }
+        // 建链接失败不再静默跳过：跳过的其实是「符号链接 SKILL.md 不得被索引」这条安全断言。
+        Files.createSymbolicLink(File(linkedRoot, "SKILL.md").toPath(), externalFile.toPath())
         val normalRoot = File(skillsRoot, "normal-user").also { it.mkdirs() }
         File(normalRoot, "SKILL.md").writeText(
             "---\nname: normal-user\ndescription: Delete this user Skill.\n---\n"
@@ -162,14 +155,11 @@ class SkillRuntimeTest {
         val externalMarker = File(externalDirectory, "keep.txt").also {
             it.writeText("nested symlink target must survive")
         }
-        try {
-            Files.createSymbolicLink(
-                File(normalRoot, "linked-external").toPath(),
-                externalDirectory.toPath(),
-            )
-        } catch (error: Exception) {
-            assumeNoException(error)
-        }
+        // 同上：这是「删除 Skill 时不得顺着嵌套链接删外部内容」的关键前置。
+        Files.createSymbolicLink(
+            File(normalRoot, "linked-external").toPath(),
+            externalDirectory.toPath(),
+        )
         val service = SkillIndexService(
             context = RuntimeEnvironment.getApplication(),
             skillsRoot = skillsRoot,
@@ -197,11 +187,8 @@ class SkillRuntimeTest {
             it.writeText("external content must survive")
         }
         val targetLink = File(skillsRoot, "skill-creator")
-        try {
-            Files.createSymbolicLink(targetLink.toPath(), externalRoot.toPath())
-        } catch (error: Exception) {
-            assumeNoException(error)
-        }
+        // 同上：建不出链接就无法验证「内置 Skill 卸载不跟随目录链接」。
+        Files.createSymbolicLink(targetLink.toPath(), externalRoot.toPath())
 
         assertFalse(isSafeBuiltinSkillInstallation(targetLink))
         val deleted = deleteSkillPathWithoutFollowingLinks(skillsRoot, targetLink)
