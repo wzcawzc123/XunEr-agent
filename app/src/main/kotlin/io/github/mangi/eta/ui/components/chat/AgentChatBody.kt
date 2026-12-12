@@ -459,6 +459,7 @@ private fun AgentChatScaffold(
                 onAttachFilePath = onAttachFilePath,
                 onRemoveFileReference = onRemoveFileReference,
                 onCancelMessageEdit = onCancelMessageEdit,
+                placeholderOverride = inputPlaceholderOverride,
             )
         },
     ) { innerPadding ->
@@ -1165,6 +1166,7 @@ internal fun AgentChatBottomBar(
     onAttachFilePath: (String) -> Unit,
     onRemoveFileReference: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
+    placeholderOverride: String? = null,
 ) {
     val surface = MiuixTheme.colorScheme.surface
     // 横向安全区统一由内层 horizontalCutoutPadding 按当前窗格归属侧消费，底部 Insets 仅取底边以避免三键横屏重复留白。
@@ -1245,6 +1247,7 @@ internal fun AgentChatBottomBar(
                     onRemoveFileReference = onRemoveFileReference,
                     onCancelMessageEdit = onCancelMessageEdit,
                     glassBackdrop = glassBackdrop,
+                    placeholderOverride = placeholderOverride,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
