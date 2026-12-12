@@ -50,7 +50,9 @@ class OpenAiResponsesProviderTest {
             assertEquals(if (enabled) 0 else 1, all.count { it.optString("type") == "function" && it.optString("name") == "web_search" })
             assertEquals(1, all.count { it.optString("name") == "fetch_url" })
         }
-        assertEquals("原始目录不得被 Provider 投影修改", 2, functions.length())
+        // fork 在 AgentWebToolCatalog 里追加了 image_search / video_search，
+        // 故目录为 4 项；这里只锁「Provider 投影不得改动原目录」这一语义。
+        assertEquals("原始目录不得被 Provider 投影修改", 4, functions.length())
     }
 
     @Test

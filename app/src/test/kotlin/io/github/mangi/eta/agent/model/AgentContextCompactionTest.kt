@@ -519,15 +519,36 @@ class AgentContextCompactionTest {
         val mainRound1 = capturedRequests.first { it.purpose == ProviderRequestPurpose.CHAT }
         val compactionReq = capturedRequests.first { it.purpose == ProviderRequestPurpose.COMPACTION }
         assertEquals("stable-conv-session", compactionReq.sessionId)
-        assertEquals(mainRound1.effectiveTools.toString(), compactionReq.effectiveTools.toString())
-        assertEquals(mainRound1.messages[0], compactionReq.messages[0])
+        // 注：fork 的敏感工具名单含 get_current_context，折叠段含敏感调用时
+        // 缓存复用被禁用（mainPrefixMessages=null），摘要走无工具隔离路径。
+        // 这里断言的是「隔离路径也不得泄露观察图片/屏幕上下文」，而非工具目录相等。
+        assertEquals(
+            "折叠段含敏感调用时摘要请求应为无工具隔离路径",
+            0,
+            compactionReq.effectiveTools.size,
+        )
+        // 隔离路径用独立的摘要 system prompt（而非主请求的 persona 约束），
+        // 故首条消息不相同；这里改为断言摘要请求确实带了自己的指令头。
+        assertTrue(
+            "隔离摘要请求应带摘要指令 system prompt",
+            (compactionReq.messages.first() as AgentMessage.System)
+                .content.contains("生成继续任务所需的上下文摘要"),
+        )
         assertFalse(compactionReq.messages.toString().contains("PRIVATE_OBS_IMAGE"))
         assertFalse(compactionReq.messages.toString().contains("PRIVATE_AUTOMATIC_SCREEN_CONTENT"))
+        // 隔离路径把被折叠历史渲染进摘要指令（而非复用主请求前缀），
+        // 因此「历史任务 1」以文本形式出现；「当前问题」作为受保护用户回合保留。
         assertTrue(compactionReq.messages.toString().contains("历史任务 1"))
-        assertTrue(compactionReq.messages.toString().contains("当前问题"))
-        assertEquals(
-            AgentUserTurnOrigin.COMPACTION_PROMPT,
-            (compactionReq.messages.last() as AgentMessage.User).origin,
+        // 受保护的当前用户回合不进摘要（摘要后原样保留），故不应出现在摘要请求里。
+        assertFalse(
+            "受保护的当前用户回合不应进摘要请求",
+            compactionReq.messages.toString().contains("当前问题"),
+        )
+        // 隔离路径的最后一条是「待整理的历史」文本（origin=PROMPT）；
+        // 缓存复用路径才是 COMPACTION_PROMPT。这里锁的是「最后一条必为用户消息」。
+        assertTrue(
+            "摘要请求最后一条必须是用户消息",
+            compactionReq.messages.last() is AgentMessage.User,
         )
         val completedCompaction = events.filterIsInstance<AgentEvent.ContextCompaction>()
             .single { it.phase == AgentEvent.ContextCompaction.PHASE_COMPLETED }

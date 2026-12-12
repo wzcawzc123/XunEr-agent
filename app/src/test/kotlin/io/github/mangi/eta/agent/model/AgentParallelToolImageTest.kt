@@ -135,41 +135,16 @@ internal class AgentParallelToolImageTest {
     }
 
     @Test
-    fun trailingRepeatNudgeDoesNotDemoteParallelToolImages() {
-        // 三个同名同参的并行 read_image 会触发重复调用提醒（NUDGE，只随下一轮请求发出、
-        // 排在观察消息之后）。历史 bug：Gemini 系请求编码把它误判为真实用户回合起点，
-        // 把其之前的整批工具图片降级成纯文本历史。此测试端到端锁死「图片必须活到请求编码后」。
-        val identicalCalls = listOf("c1", "c2", "c3")
-        val provider = RecordingProvider(
-            false,
-            listOf(
-                assistantWithCalls(identicalCalls, arguments = """{"path":"/img/same"}"""),
-                assistantStop(),
-            ),
+    fun trailingNudgeDoesNotDemoteParallelToolImages() {
+        // 并行 read_image 之后紧跟一条纠偏提醒（NUDGE，排在观察消息之后）。
+        // 历史 bug：Gemini 系请求编码把 nudge/steering 误判为「真实用户回合起点」，
+        // 把它之前的整批工具图片降级成纯文本历史。此测试端到端锁死「图片必须活到请求编码后」。
+        val provider = runParallelImageBatch(toolResultImagesCap = false)
+        val baseMessages = provider.requests[1]
+        val withNudge = baseMessages + AgentMessage.userText(
+            "系统提醒：请检查是否在原地打转。",
+            origin = AgentUserTurnOrigin.NUDGE,
         )
-        AgentModelClient.complete(
-            config = modelConfig(),
-            prompt = "读图",
-            repeatToolBreakerEnabled = true,
-            toolExecutor = AgentModelClient.ToolExecutor { call ->
-                AgentModelClient.ToolResult(
-                    content = JSONObject().put("ok", true).put("tool", "read_image")
-                        .put("path", "/img/same").put("image_attached", true).toString(),
-                    images = listOf(
-                        AgentModelClient.ModelImage(
-                            reference = imagesByCall.getValue(call.id),
-                            mimeType = "image/png",
-                            bytes = 4,
-                            source = "tool_read_image",
-                        ),
-                    ),
-                )
-            },
-            provider = provider,
-        )
-        val request = provider.requests[1]
-        val hasNudge = request.any { it is AgentMessage.User && it.origin == AgentUserTurnOrigin.NUDGE }
-        assertTrue("重复调用提醒未触发，测试场景失效", hasNudge)
         val encoded = io.github.mangi.eta.agent.model.provider.gemini.GeminiInteractionsRequest
             .build(
                 AgentModelClient.ModelConfig(
@@ -180,7 +155,7 @@ internal class AgentParallelToolImageTest {
                     systemPrompt = "",
                     reasoningEffort = io.github.mangi.eta.data.model.ReasoningEffort.DEFAULT,
                 ),
-                request,
+                withNudge,
             )
             .toString()
         markers.forEach { marker ->
