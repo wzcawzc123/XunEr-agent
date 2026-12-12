@@ -767,7 +767,14 @@ internal object AgentRuntimeWire {
     }
 
     /** 将 [AgentEvent] 打包为可跨进程传递的 [Bundle]。 */
-    fun eventToBundle(event: AgentEvent): Bundle = Bundle().apply {
+    /**
+     * 将 [AgentEvent] 打包为可跨进程传递的 [Bundle]。
+     *
+     * [payloadDirectory] 非空时，正文类大字段改走文件描述符通道（[AgentWireText]）。
+     * 这不是优化而是必需：流式 delta 与 block_end 正文都可能远超 Binder 单次事务上限，
+     * 超限时 send 抛 TransactionTooLargeException，整条事件丢失，UI 侧正文永久缺一段。
+     */
+    fun eventToBundle(event: AgentEvent, payloadDirectory: File? = null): Bundle = Bundle().apply {
         when (event) {
             is AgentEvent.GuiControlChanged -> {
                 putString(KEY_TYPE, "gui_control_changed")
@@ -834,7 +841,7 @@ internal object AgentRuntimeWire {
                 putString("kind", event.kind.name)
                 putInt("index", event.index)
                 putInt("delta_chars", event.deltaChars)
-                putString("delta", event.delta)
+                AgentWireText.put(this, "delta", event.delta, payloadDirectory)
             }
 
             is AgentEvent.AssistantBlockEnd -> {
@@ -845,7 +852,9 @@ internal object AgentRuntimeWire {
                 putString("block_id", event.blockId)
                 putString("name", event.name)
                 putInt("content_chars", event.contentChars)
-                putString("replacement_content", event.replacementContent)
+                event.replacementContent?.let {
+                    AgentWireText.put(this, "replacement_content", it, payloadDirectory)
+                }
                 event.elapsedMs?.let { putLong("elapsed_ms", it) }
                 if (event.sources.isNotEmpty()) {
                     putString("sources_json", json.encodeToString(event.sources))
@@ -948,6 +957,9 @@ internal object AgentRuntimeWire {
                 putString(KEY_TYPE, "run_finished")
                 putInt("round", event.round)
                 putInt("content_chars", event.contentChars)
+                event.finalContent?.let {
+                    AgentWireText.put(this, "final_content", it, payloadDirectory)
+                }
             }
 
             is AgentEvent.RunFailed -> {
@@ -1017,7 +1029,7 @@ internal object AgentRuntimeWire {
             ),
             index = bundle.getInt("index"),
             deltaChars = bundle.getInt("delta_chars"),
-            delta = bundle.getString("delta").orEmpty(),
+            delta = AgentWireText.read(bundle, "delta").orEmpty(),
         )
 
         "assistant_block_end" -> AgentEvent.AssistantBlockEnd(
@@ -1029,7 +1041,7 @@ internal object AgentRuntimeWire {
             blockId = bundle.getString("block_id"),
             name = bundle.getString("name"),
             contentChars = bundle.getInt("content_chars"),
-            replacementContent = bundle.getString("replacement_content"),
+            replacementContent = AgentWireText.read(bundle, "replacement_content"),
             elapsedMs = bundle.optionalLong("elapsed_ms"),
             sources = bundle.getString("sources_json")?.let(::decodeCitationSources).orEmpty(),
         )
@@ -1102,6 +1114,7 @@ internal object AgentRuntimeWire {
         "run_finished" -> AgentEvent.RunFinished(
             round = bundle.getInt("round"),
             contentChars = bundle.getInt("content_chars"),
+            finalContent = AgentWireText.read(bundle, "final_content"),
         )
 
         "run_failed" -> AgentEvent.RunFailed(

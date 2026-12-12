@@ -85,7 +85,11 @@ internal class AgentRunMessageProjector(
         is AgentEvent.AssistantReceived -> if (event.reasoningContent.isBlank()) messages else {
             ensureCompletedThinking(runId, event.round, event.reasoningContent, messages)
         }
-        is AgentEvent.RunFinished -> finalizeText(runId, finalizeThinking(runId, messages))
+        is AgentEvent.RunFinished -> finalizeText(
+            runId = runId,
+            messages = finalizeThinking(runId, messages),
+            finalContent = event.finalContent,
+        )
         is AgentEvent.UserSupplementReceived,
         is AgentEvent.RunStarted,
         is AgentEvent.ProviderRequestStarted,
@@ -391,11 +395,13 @@ internal class AgentRunMessageProjector(
     fun finalizeText(
         runId: String,
         messages: List<AgentChatMessageUi>,
-    ): List<AgentChatMessageUi> =
-        messages.map { message ->
+        finalContent: String? = null,
+    ): List<AgentChatMessageUi> {
+        val expected = finalContent?.trimEnd()
+        val finalized = messages.map { message ->
             if (message is AgentMessageUi && isAssistantMessageForRun(message.id, runId)) {
                 message.copy(
-                    content = message.content.trimEnd(),
+                    content = repairText(runId, message, messages, expected) ?: message.content.trimEnd(),
                     isStreaming = false,
                     renderMarkdown = true,
                 )
@@ -403,6 +409,55 @@ internal class AgentRunMessageProjector(
                 message
             }
         }
+        // 极端情形：所有流式 delta 都丢了，界面上根本没有正文块。
+        // 只遍历已有消息补不出来，必须在这里按收尾正文新建一个，
+        // 否则「点了没反应」——正文全丢和「模型没写」在界面上无法区分。
+        if (expected.isNullOrEmpty()) return finalized
+        val hasTextBlock = finalized.any { message ->
+            message is AgentMessageUi && isAssistantMessageForRun(message.id, runId)
+        }
+        if (hasTextBlock) return finalized
+        return finalized + AgentMessageUi(
+            id = assistantMessageId(runId, round = 1, index = 0),
+            content = expected,
+            isStreaming = false,
+            renderMarkdown = true,
+        )
+    }
+
+    /**
+     * 收尾对账：把流式过程中丢掉的内容补回来。
+     *
+     * 正文原先完全依赖逐条 delta 累加，只要有一条事件没送到（Binder 事务超限、
+     * 进程重启、投递异常被吞），UI 上的正文就永久缺一段，且没有任何机制能发现。
+     * RunFinished 现在带最终正文，这里做一次对账：
+     *
+     * - 单块：直接以最终正文为准（最常见，也是丢字的主要场景）
+     * - 多块：只处理最后一块，且必须是最终正文的前缀才补全，避免覆盖前面轮次的正文
+     */
+    private fun repairText(
+        runId: String,
+        message: AgentMessageUi,
+        messages: List<AgentChatMessageUi>,
+        expected: String?,
+    ): String? {
+        if (expected.isNullOrEmpty()) return null
+        val round = message.id.assistantRound(runId) ?: return null
+        val blocksInRound = messages.count { candidate ->
+            candidate is AgentMessageUi && candidate.id.assistantRound(runId) == round
+        }
+        val current = message.content.trimEnd()
+        if (blocksInRound <= 1) return expected
+        val isLastBlock = messages.lastOrNull { candidate ->
+            candidate is AgentMessageUi && candidate.id.assistantRound(runId) == round
+        }?.id == message.id
+        if (!isLastBlock) return null
+        return when {
+            expected == current -> null
+            expected.startsWith(current) -> expected
+            else -> null
+        }
+    }
 
     fun finalizeTextRound(
         runId: String,

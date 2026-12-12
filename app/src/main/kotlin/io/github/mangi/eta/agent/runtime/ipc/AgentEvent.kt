@@ -247,10 +247,19 @@ internal sealed interface AgentEvent {
 
     data class RunFinished(
         val round: Int,
-        val contentChars: Int
+        val contentChars: Int,
+        /**
+         * 本轮最终正文；null 表示发送方未提供（旧版 Runtime 兼容）。
+         *
+         * 存在的理由：正文原先完全依赖逐条流式 delta 累加，只要有一条事件没送到
+         * （Binder 事务超限、进程重启、投递异常被吞），UI 上的正文就永久缺一段，
+         * 且没有任何机制能发现或自愈。带一份完整正文，收尾时即可对账补齐。
+         */
+        val finalContent: String? = null,
     ) : AgentEvent {
         override fun toLogLine(): String =
-            "run_finished round=$round, content_chars=$contentChars"
+            "run_finished round=$round, content_chars=$contentChars, " +
+                "final_chars=${finalContent?.length ?: -1}"
     }
 
     data class RunFailed(
