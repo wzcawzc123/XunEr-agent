@@ -63,6 +63,8 @@ import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.ui.markdown.StreamingMarkdownState
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
+import io.github.mangi.eta.ui.model.SystemNoticeCode
+import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
@@ -74,6 +76,7 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Maintenance
 import top.yukonga.miuix.kmp.icon.symbol.MemoryFunction
 import top.yukonga.miuix.kmp.icon.symbol.MultiSelect
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -244,6 +247,9 @@ private fun workSummaryText(summary: AgentWorkSummary): String {
         if (summary.failedCount > 0) {
             add(pluralStringResource(R.plurals.work_summary_failed, summary.failedCount, summary.failedCount))
         }
+        if (summary.retryCount > 0) {
+            add(pluralStringResource(R.plurals.work_summary_retry, summary.retryCount, summary.retryCount))
+        }
     }
     return parts.joinToString(" · ").ifEmpty { stringResource(R.string.work_completed) }
 }
@@ -306,6 +312,27 @@ private fun AgentWorkStepNode(
                     onOpenBrowser = onOpenBrowser,
                     showBrowserShortcut = false,
                     compact = true,
+                )
+            }
+
+            // 模型重试：异常路径，用失败态徽标；只展示一行文案，细节在 detail 里。
+            is SystemNoticeMessageUi -> WorkTimelineNode(
+                icon = MiuixIcons.Symbol.Refresh,
+                tone = WorkNodeTone.Failed,
+                isLast = isLast,
+            ) {
+                val retryText = message.detail?.takeIf(String::isNotBlank)
+                    ?: stringResource(R.string.system_notice_model_retry)
+                Text(
+                    text = retryText,
+                    style = MiuixTheme.textStyles.body2.copy(fontSize = 13.5.sp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = WorkRowHeight)
+                        .padding(vertical = 4.dp),
                 )
             }
 

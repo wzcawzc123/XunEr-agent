@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
+import io.github.mangi.eta.ui.model.SystemNoticeCode
+import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
@@ -62,12 +64,15 @@ internal data class AgentWorkSummary(
     val thinkingCount: Int,
     val toolCount: Int,
     val failedCount: Int,
+    val retryCount: Int,
 )
 
 internal fun List<AgentChatMessageUi>.workSummary(): AgentWorkSummary = AgentWorkSummary(
     thinkingCount = count { it is ThinkingMessageUi },
     toolCount = count { it is ToolActivityMessageUi },
     failedCount = count { it is ToolActivityMessageUi && it.status == ToolActivityStatusUi.Failed },
+    // 重试通知收进时间线后，折叠摘要也要如实计数，否则用户看不到「中间重试过几次」。
+    retryCount = count { it is SystemNoticeMessageUi && it.code == SystemNoticeCode.ModelRetry },
 )
 
 /**

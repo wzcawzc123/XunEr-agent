@@ -1074,7 +1074,10 @@ private fun AgentTimelineEntry.contentType(): Any = when (this) {
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||
         this is ToolSummaryMessageUi ||
-        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME)
+        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME) ||
+        // 模型重试只是过程噪音：并入工作过程时间线，避免每次重试都占一个带操作栏的气泡。
+        // 上游把自动重试提到 8 次后，连续重试会刷满整屏，必须收进折叠。
+        (this is SystemNoticeMessageUi && code == SystemNoticeCode.ModelRetry)
 
 /**
  * 一轮对话（两条用户消息之间）里最后一条终态结果（Agent 正文或停止/报错等系统结果提示）
@@ -1106,8 +1109,17 @@ internal fun resolveFinalResultMessageIds(
     return ids
 }
 
+/**
+ * 一轮里能挂操作栏（复制/重试/删除）的终态通知。
+ *
+ * 模型重试不属于终态：它后面通常还有成功的正文或真正的报错，把它算成终态会让
+ * 操作栏挂到「重试中」上，真正的结果反而失去操作栏。压缩胶囊有自己的展示形态，
+ * 角色改写结果同理不抢操作栏。
+ */
 private fun SystemNoticeMessageUi.isTurnTerminalNotice(): Boolean =
-    code != SystemNoticeCode.ContextCompaction && !id.startsWith("rewrite-result-")
+    code != SystemNoticeCode.ContextCompaction &&
+        code != SystemNoticeCode.ModelRetry &&
+        !id.startsWith("rewrite-result-")
 
 @Composable
 internal fun AgentChatBottomBar(

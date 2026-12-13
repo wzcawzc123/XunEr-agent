@@ -496,6 +496,9 @@
   <plurals name="work_summary_failed">
     <item quantity="other">%d 個失敗</item>
   </plurals>
+  <plurals name="work_summary_retry">
+    <item quantity="other">重試 %d 次</item>
+  </plurals>
   <string name="work_collapse">收合工作過程</string>
   <string name="work_expand">展開工作過程</string>
   <string name="markdown_code_block">程式碼</string>

@@ -156,6 +156,31 @@ class AgentChatFinalResultTest {
         assertEquals(setOf("agent-1"), resolveFinalResultMessageIds(messages, isStreaming = false))
     }
 
+    @Test
+    fun retryNoticeAloneIsNotAFinalResult() {
+        // 重试通知收进工作过程折叠后不再是终态：一轮里只有重试、没有正文也没有报错时，
+        // 不能把操作栏挂到「重试中」上。
+        val messages = listOf(
+            UserMessageUi(id = "user-1", content = "任务"),
+            SystemNoticeMessageUi(id = "retry-1", code = SystemNoticeCode.ModelRetry, detail = "重试中"),
+        )
+
+        assertEquals(emptySet<String>(), resolveFinalResultMessageIds(messages, isStreaming = false))
+    }
+
+    @Test
+    fun retryNoticesBeforeRealResultKeepActionsOnTheResult() {
+        // 多次重试后成功：操作栏必须落在最终正文上，而不是任何一条重试通知上。
+        val messages = listOf(
+            UserMessageUi(id = "user-1", content = "任务"),
+            SystemNoticeMessageUi(id = "retry-1", code = SystemNoticeCode.ModelRetry, detail = "第 1 次"),
+            SystemNoticeMessageUi(id = "retry-2", code = SystemNoticeCode.ModelRetry, detail = "第 2 次"),
+            AgentMessageUi(id = "agent-1", content = "最终答案"),
+        )
+
+        assertEquals(setOf("agent-1"), resolveFinalResultMessageIds(messages, isStreaming = false))
+    }
+
     private fun toolActivity(id: String): AgentChatMessageUi = ToolActivityMessageUi(
         id = id,
         toolName = "browser_use",

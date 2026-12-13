@@ -524,6 +524,10 @@
     <item quantity="one">%d failed</item>
     <item quantity="other">%d failed</item>
   </plurals>
+  <plurals name="work_summary_retry">
+    <item quantity="one">%d retry</item>
+    <item quantity="other">%d retries</item>
+  </plurals>
   <string name="work_collapse">Collapse work details</string>
   <string name="work_expand">Expand work details</string>
   <string name="markdown_code_block">Code</string>
