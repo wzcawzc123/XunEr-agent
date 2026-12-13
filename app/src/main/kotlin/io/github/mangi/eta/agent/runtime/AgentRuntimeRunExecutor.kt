@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityKeeper
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
+import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
 import io.github.mangi.eta.agent.tool.chat.ConversationHistoryTool
@@ -73,6 +74,7 @@ internal class AgentRuntimeRunExecutor(
     private val snapshotRequest: (AgentRuntimeWire.RunRequest) -> AgentRuntimeWire.RunRequest,
     private val guiControl: GuiControlCoordinator,
     private val onAcceptedEvent: (AgentEvent, EntrySurfaceGuard?) -> Unit,
+    private val onFinalizing: () -> Unit = {},
     private val persistArtifacts: (
         AgentRuntimeWire.RunRequest,
         AgentRuntimeWire.RunResult,
@@ -373,6 +375,7 @@ internal class AgentRuntimeRunExecutor(
                 } else {
                     null
                 }
+            val deviceProfile = AgentDeviceProfile.current()
             val extraSystemContext = listOfNotNull(
                 projectContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
                 scheduledRunContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
@@ -454,6 +457,7 @@ internal class AgentRuntimeRunExecutor(
                 memoryContext = memoryContext,
                 roleplayContext = roleplayContext,
                 extraSystemContext = extraSystemContext,
+                deviceProfile = deviceProfile,
                 additionalToolsProvider = { JSONArray(runTools.toString()) },
                 parentToolFilter = scheduledToolFilter,
                 forkHistoryProvider = { forkHistoryProviderRef.get().invoke() },
@@ -554,6 +558,7 @@ internal class AgentRuntimeRunExecutor(
                 prompt = request.prompt,
                 assistantScreenContext = request.assistantScreenContext,
                 extraSystemContext = extraSystemContext,
+                deviceProfile = deviceProfile,
                 toolFilter = scheduledToolFilter,
                 subagentsDigestProvider = {
                     SubagentSessionStore.formatCompactionDigest(appContext, browserKey)
@@ -638,6 +643,12 @@ internal class AgentRuntimeRunExecutor(
                 rewriteTargetMessageId = request.rewriteTargetMessageId,
             )
         } finally {
+            // 先标记收尾，再释放 GUI 控制权，防止释放胶囊到 session.complete 落盘之间出现灵动岛误提升空窗。
+            try {
+                onFinalizing()
+            } catch (_: Exception) {
+                // 收尾标记失败不影响后续资源释放。
+            }
             runCatching { toolsBinding?.close() }
             runCatching { toolExecutor?.close() }
             runCatching { guiRun?.close() }

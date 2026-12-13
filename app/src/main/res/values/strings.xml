@@ -280,6 +280,9 @@
   <string name="overlay_resume">Resume</string>
   <string name="overlay_supplement">Add input</string>
   <string name="overlay_capsule_toggle">%1$s. Tap to show controls</string>
+  <string name="overlay_peek_restore">%1$s. Tap to restore floating window</string>
+  <string name="overlay_tuck_edge">Dock to edge</string>
+  <string name="overlay_restore_top_capsule">Restore top capsule</string>
   <string name="overlay_supplement_hint">Add instructions; Eta continues the current task</string>
   <string name="overlay_send">Send</string>
   <string name="overlay_stopping">Stopping</string>
@@ -1240,11 +1243,11 @@
   <string name="speech_auto_speak">Speak answers automatically</string>
   <string name="speech_auto_speak_summary">Only speaks final answers to voice questions while the assistant overlay is visible</string>
   <string name="speech_overview_note">Tap mic to dictate, or hold to speak and release to send.</string>
-  <string name="speech_service_and_model">Service &amp; model</string>
+  <string name="speech_service_and_model">Recognition service</string>
   <string name="speech_asr_qwen_realtime">Qwen · Realtime</string>
   <string name="speech_asr_qwen_flash">Qwen · Short audio</string>
   <string name="speech_asr_qwen_file">Qwen · File transcription</string>
-  <string name="speech_asr_doubao">Doubao · Streaming 2.0</string>
+  <string name="speech_asr_doubao">Doubao · Streaming</string>
   <string name="speech_tts_none">Off</string>
   <string name="speech_tts_qwen">Qwen</string>
   <string name="speech_tts_doubao">Doubao</string>
@@ -1590,6 +1593,9 @@
   <string name="scheduled_action_run_now">Run now</string>
   <string name="scheduled_action_stop">Stop</string>
   <string name="settings_auto_compaction_summary">Automatically compact long history near context limit</string>
+  <string name="settings_startup_conversation">On app launch</string>
+  <string name="settings_startup_conversation_new">New conversation</string>
+  <string name="settings_startup_conversation_resume">Last conversation</string>
   <string name="settings_skills_summary">On-demand workflows and instructions</string>
   <string name="settings_mcp_servers_summary">External tool servers and local MCP host</string>
   <string name="settings_subagents_summary">Isolated-context delegation, model, and limits</string>
@@ -1604,20 +1610,34 @@
   <string name="project_name_label">Project name</string>
   <string name="project_name_placeholder">Enter project name…</string>
   <string name="project_working_dir_label">Working directory</string>
-  <string name="project_working_dir_none">None (topic only)</string>
-  <string name="project_working_dir_new_workspace">New in workspace</string>
-  <string name="project_working_dir_existing_workspace">Workspace</string>
-  <string name="project_working_dir_android">Local path</string>
+  <string name="project_working_dir_android">Android folder</string>
   <string name="project_working_dir_add">Attach a folder (optional)</string>
-  <string name="project_working_dir_hint">Bind a workspace or local folder so terminal, file tools, and AGENTS.md apply automatically</string>
-  <string name="project_working_dir_workspace_name_placeholder">Folder name under /workspace</string>
-  <string name="project_working_dir_android_placeholder">Enter local folder path</string>
+  <string name="project_working_dir_hint">Bind a folder so terminal, file tools, and AGENTS.md apply automatically</string>
+  <string name="project_working_dir_android_placeholder">Android folder path</string>
   <string name="project_working_dir_android_example">Example: /storage/emulated/0/Projects/app</string>
   <string name="project_working_dir_linux_preview">Linux · %1$s</string>
   <string name="project_create_confirm">Create</string>
   <string name="project_working_dir_shared_mounts">Shared folders</string>
-  <string name="project_working_dir_existing_list">Existing workspace folders</string>
   <string name="project_working_dir_clear">Remove folder</string>
+  <string name="project_working_dir_linux">Linux folder</string>
+  <string name="project_working_dir_linux_placeholder">For example /workspace/my-app</string>
+  <string name="project_working_dir_android_preview">Android · %1$s</string>
+  <string name="project_working_dir_linux_only">Linux only (inside the rootfs)</string>
+  <string name="project_working_dir_create_hint">Missing folders are created when you save</string>
+  <string name="project_working_dir_linux_not_ready">The Linux environment is not installed yet; the folder becomes usable after installation</string>
+  <string name="project_working_dir_not_in_linux">This folder is not visible in Linux</string>
+  <string name="project_working_dir_add_mount">Add as shared folder</string>
+  <string name="project_working_dir_mount_permission_hint">Grant all-files access to share this folder with Linux</string>
+  <string name="project_working_dir_browse_linux">Choose a Linux folder</string>
+  <string name="project_working_dir_browse_android">Choose an Android folder</string>
+  <string name="directory_browser_select">Use this folder</string>
+  <string name="directory_browser_linux_not_ready">The Linux environment is not installed</string>
+  <string name="directory_browser_root_required">Root access is required</string>
+  <string name="directory_shortcut_workspace">Workspace</string>
+  <string name="directory_shortcut_home">Home</string>
+  <string name="directory_shortcut_storage">Phone storage</string>
+  <string name="directory_shortcut_root">Root</string>
+  <string name="directory_shortcut_system_picker">System picker</string>
   <string name="project_hub_empty_title">Start a conversation in this project</string>
   <string name="project_hub_empty_hint">Chats here stay organized together and share project context automatically.</string>
   <string name="project_hub_input_placeholder">Message in %1$s</string>
@@ -1648,4 +1668,81 @@
     <item quantity="one">%1$d chat</item>
     <item quantity="other">%1$d chats</item>
   </plurals>
+
+  <!-- File activity timeline card & full inspector sheet -->
+  <string name="file_activity_title_edit">Edit %1$s</string>
+  <string name="file_activity_title_write">Write %1$s</string>
+  <string name="file_activity_title_append">Append %1$s</string>
+  <string name="file_activity_title_read">Read %1$s</string>
+  <string name="file_activity_title_grep">Search \"%1$s\"</string>
+  <string name="file_activity_title_glob">Find %1$s</string>
+  <string name="file_activity_title_list">List %1$s</string>
+  <string name="file_activity_title_stat">Inspect %1$s</string>
+  <plurals name="file_activity_badge_lines">
+    <item quantity="one">%1$d line</item>
+    <item quantity="other">%1$d lines</item>
+  </plurals>
+  <plurals name="file_activity_badge_matches">
+    <item quantity="one">%1$d hit</item>
+    <item quantity="other">%1$d hits</item>
+  </plurals>
+  <plurals name="file_activity_badge_files">
+    <item quantity="one">%1$d file</item>
+    <item quantity="other">%1$d files</item>
+  </plurals>
+  <plurals name="file_activity_badge_items">
+    <item quantity="one">%1$d item</item>
+    <item quantity="other">%1$d items</item>
+  </plurals>
+  <plurals name="file_activity_replacements">
+    <item quantity="one">%1$d replacement</item>
+    <item quantity="other">%1$d replacements</item>
+  </plurals>
+  <plurals name="file_activity_matched_files">
+    <item quantity="one">In %1$d file</item>
+    <item quantity="other">In %1$d files</item>
+  </plurals>
+  <plurals name="file_activity_fold_lines">
+    <item quantity="one">%1$d line hidden</item>
+    <item quantity="other">%1$d lines hidden</item>
+  </plurals>
+  <plurals name="file_activity_fold_matches">
+    <item quantity="one">%1$d match hidden</item>
+    <item quantity="other">%1$d matches hidden</item>
+  </plurals>
+  <plurals name="file_activity_fold_items">
+    <item quantity="one">%1$d item hidden</item>
+    <item quantity="other">%1$d items hidden</item>
+  </plurals>
+  <string name="file_activity_open_full_diff">View full diff</string>
+  <string name="file_activity_open_full_content">View full content</string>
+  <string name="file_activity_open_all_matches">View all matches</string>
+  <string name="file_activity_open_all_items">View all items</string>
+  <string name="file_activity_wrap_on">Wrap lines</string>
+  <string name="file_activity_wrap_off">Scroll horizontally</string>
+  <string name="file_activity_truncated_notice">Content truncated to head and tail excerpts</string>
+  <string name="file_activity_meta_path">Path</string>
+  <string name="file_activity_meta_kind">Type</string>
+  <string name="file_activity_meta_size">Size</string>
+  <string name="file_activity_meta_env">Environment</string>
+  <string name="file_activity_kind_file">File</string>
+  <string name="file_activity_copy_content">Copy content</string>
+  <string name="terminal_exit_code_badge">Exit %1$d</string>
+
+  <!-- Context compaction timeline marker & summary sheet -->
+  <string name="compaction_marker_done">Context compacted</string>
+  <string name="compaction_view_summary_desc">View compacted context summary</string>
+  <string name="compaction_sheet_title">Compacted Context Summary</string>
+  <plurals name="compaction_covered_turns_short">
+    <item quantity="one">%1$d turn</item>
+    <item quantity="other">%1$d turns</item>
+  </plurals>
+  <plurals name="compaction_sheet_covered_turns">
+    <item quantity="one">Covers turn 1</item>
+    <item quantity="other">Covers turns 1–%1$d</item>
+  </plurals>
+  <string name="compaction_sheet_tokens_before">Before %1$s tok</string>
+  <string name="compaction_sheet_summary_tokens">Summary %1$s tok</string>
+  <string name="compaction_sheet_empty_legacy">Summary text was not stored for this older compaction record.</string>
+  <string name="compaction_sheet_footer_note">This summary replaces earlier turns sent to the model. Full history remains stored locally and searchable on demand.</string>
 </resources>

@@ -1362,7 +1362,7 @@ internal class AgentAppState(
         instructions: String = "",
         workingDirKind: ProjectWorkingDirKind = ProjectWorkingDirKind.NONE,
         workingDirPath: String? = null,
-        createWorkspaceDirIfMissing: Boolean = false,
+        createDirIfMissing: Boolean = false,
         openAfterCreate: Boolean = true,
         moveConversationIds: Collection<String> = emptyList(),
         onCreated: (Project) -> Unit = {},
@@ -1377,7 +1377,7 @@ internal class AgentAppState(
                     instructions = instructions,
                     workingDirKind = workingDirKind,
                     workingDirPath = workingDirPath,
-                    createWorkspaceDirIfMissing = createWorkspaceDirIfMissing,
+                    createDirIfMissing = createDirIfMissing,
                 )
                 withContext(Dispatchers.Main.immediate) {
                     projects = listOf(created) + projects.filterNot { it.id == created.id }
@@ -1402,7 +1402,7 @@ internal class AgentAppState(
 
     fun updateProject(
         project: Project,
-        createWorkspaceDirIfMissing: Boolean = false,
+        createDirIfMissing: Boolean = false,
     ) {
         if (project.name.trim().isEmpty()) return
         scope.launch {
@@ -1410,7 +1410,7 @@ internal class AgentAppState(
                 val updated = ProjectRepository.update(
                     context = appContext,
                     project = project,
-                    createWorkspaceDirIfMissing = createWorkspaceDirIfMissing,
+                    createDirIfMissing = createDirIfMissing,
                 )
                 withContext(Dispatchers.Main.immediate) {
                     projects = (listOf(updated) + projects.filterNot { it.id == updated.id })
@@ -2231,17 +2231,19 @@ internal class AgentAppState(
         if (homeState.isStreaming || homeState.messageEdit != null || isBranchingCurrentConversation) return
         val conversationId = selectedConversationId ?: return
         if (homeState.roleplay != null) {
-            val target = homeState.messages.filterIsInstance<AgentMessageUi>().firstOrNull { it.id == messageId } ?: return
-            val prefix = RoleplayConversationReducer.rewriteHistory(homeState, messageId) ?: return
-            val runId = "run-${UUID.randomUUID()}"
-            launchConversationRun(
-                conversationId, runId, target.content, emptyList(), prefix, null, homeState.messages,
-                homeState.copy(roleplayMessages = homeState.roleplayMessages.copy(
-                    pendingRewrites = homeState.roleplayMessages.pendingRewrites + (runId to messageId),
-                )), homeState.reasoningEffort, operation = AgentRuntimeWire.OP_REWRITE_REPLY,
-                rewriteTargetMessageId = messageId,
-            )
-            return
+            val target = homeState.messages.filterIsInstance<AgentMessageUi>().firstOrNull { it.id == messageId }
+            if (target != null) {
+                val prefix = RoleplayConversationReducer.rewriteHistory(homeState, messageId) ?: return
+                val runId = "run-${UUID.randomUUID()}"
+                launchConversationRun(
+                    conversationId, runId, target.content, emptyList(), prefix, null, homeState.messages,
+                    homeState.copy(roleplayMessages = homeState.roleplayMessages.copy(
+                        pendingRewrites = homeState.roleplayMessages.pendingRewrites + (runId to messageId),
+                    )), homeState.reasoningEffort, operation = AgentRuntimeWire.OP_REWRITE_REPLY,
+                    rewriteTargetMessageId = messageId,
+                )
+                return
+            }
         }
         val boundary = revisionBoundary(messageId) ?: return
         val images = boundary.userMessage.images.mapIndexed { index, dataUrl ->
@@ -2256,8 +2258,18 @@ internal class AgentAppState(
         val userHistoryMessage = AgentModelClient.buildUserHistoryMessage(
             text = boundary.userMessage.content,
             images = images.toHistoryImages(),
-        )
+        ).copy(messageId = boundary.userMessage.id)
         if (boundary.contextWasCompacted) showCompactedRevisionNotice()
+        val keptMessages = homeState.messages.take(boundary.userMessageIndex + 1)
+        val trimmedRoleplay = if (homeState.roleplay == null) {
+            homeState.roleplayMessages
+        } else {
+            val keptIds = keptMessages.mapTo(HashSet()) { it.id }
+            homeState.roleplayMessages.copy(
+                links = homeState.roleplayMessages.links.filterKeys { it in keptIds },
+                revisions = homeState.roleplayMessages.revisions.filterKeys { it in keptIds },
+            )
+        }
         launchConversationRun(
             conversationId = conversationId,
             runId = runId,
@@ -2265,10 +2277,11 @@ internal class AgentAppState(
             images = images,
             history = boundary.historyPrefix,
             userHistoryMessage = userHistoryMessage,
-            messages = homeState.messages.take(boundary.userMessageIndex + 1),
+            messages = keptMessages,
             state = homeState.copy(
                 history = boundary.historyPrefix,
                 journal = boundary.journalPrefix,
+                roleplayMessages = trimmedRoleplay,
             ),
             reasoningEffort = homeState.reasoningEffort,
         )

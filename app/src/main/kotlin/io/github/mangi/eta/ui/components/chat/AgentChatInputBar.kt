@@ -491,6 +491,7 @@ internal fun AgentChatInputBar(
                         if (showContextUsage && contextUsage.contextTokens != null) {
                             AgentContextUsageButton(
                                 usage = contextUsage,
+                                inputContainerTopPx = inputContainerTopPx,
                                 onCompact = onCompactContext,
                                 canCompact = canCompactContext && !isStreaming,
                             )
@@ -555,7 +556,7 @@ internal fun AgentChatInputBar(
                             targetValue = when {
                                 showPrimaryStop -> MiuixTheme.colorScheme.onSurface
                                 canSend -> MiuixTheme.colorScheme.primary
-                                else -> ink.copy(alpha = if (isDark) 0.08f else 0.06f)
+                                else -> ink.copy(alpha = if (isDark) 0.10f else 0.06f)
                             },
                             animationSpec = tween(durationMillis = 160),
                             label = "send_button_color",
@@ -619,7 +620,7 @@ internal fun AgentChatInputBar(
                                         tint = when {
                                             stopIcon -> MiuixTheme.colorScheme.surface
                                             canSend -> MiuixTheme.colorScheme.onPrimary
-                                            else -> ink.copy(alpha = if (isDark) 0.28f else 0.24f)
+                                            else -> MiuixTheme.colorScheme.disabledOnSurface
                                         },
                                     )
                                 }

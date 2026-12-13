@@ -295,6 +295,9 @@
   <string name="voice_tap_to_speak">點按以說話</string>
   <string name="overlay_supplement">補充</string>
   <string name="overlay_capsule_toggle">%1$s，點擊展開控制</string>
+  <string name="overlay_peek_restore">%1$s，點擊呼出浮窗</string>
+  <string name="overlay_tuck_edge">貼邊收起</string>
+  <string name="overlay_restore_top_capsule">恢復頂部膠囊</string>
   <string name="overlay_supplement_hint">補充指令，Eta 會繼續目前任務</string>
   <string name="overlay_send">傳送</string>
   <string name="overlay_stopping">停止中</string>
@@ -1204,11 +1207,11 @@
   <string name="speech_auto_speak">自動播報回答</string>
   <string name="speech_auto_speak_summary">僅在助手浮窗可見時播報語音提問的最終回答</string>
   <string name="speech_overview_note">輕點麥克風轉文字，按住說話放開傳送。</string>
-  <string name="speech_service_and_model">服務與模型</string>
+  <string name="speech_service_and_model">辨識服務</string>
   <string name="speech_asr_qwen_realtime">千問 · 即時識別</string>
   <string name="speech_asr_qwen_flash">千問 · 短音訊識別</string>
   <string name="speech_asr_qwen_file">千問 · 檔案轉寫</string>
-  <string name="speech_asr_doubao">豆包 · 串流識別 2.0</string>
+  <string name="speech_asr_doubao">豆包 · 串流識別</string>
   <string name="speech_tts_none">關閉</string>
   <string name="speech_tts_qwen">千問</string>
   <string name="speech_tts_doubao">豆包</string>
@@ -1462,6 +1465,9 @@
   <string name="scheduled_action_run_now">立即試跑</string>
   <string name="scheduled_action_stop">停止執行</string>
   <string name="settings_auto_compaction_summary">長對話臨近視窗上限時自動摘要壓縮</string>
+  <string name="settings_startup_conversation">啟動時進入</string>
+  <string name="settings_startup_conversation_new">新建對話</string>
+  <string name="settings_startup_conversation_resume">上次對話</string>
   <string name="settings_skills_summary">依需求載入的 SOP 與工作流程指南</string>
   <string name="settings_mcp_servers_summary">連接外部工具與開放本機 MCP 服務</string>
   <string name="settings_subagents_summary">獨立上下文的平行委派、模型與執行上限</string>
@@ -1476,20 +1482,34 @@
   <string name="project_name_label">專案名稱</string>
   <string name="project_name_placeholder">輸入專案名稱…</string>
   <string name="project_working_dir_label">工作目錄</string>
-  <string name="project_working_dir_none">不指定（僅管理對話）</string>
-  <string name="project_working_dir_new_workspace">新建目錄</string>
-  <string name="project_working_dir_existing_workspace">已有工作區</string>
-  <string name="project_working_dir_android">本機路徑</string>
+  <string name="project_working_dir_android">Android 目錄</string>
   <string name="project_working_dir_add">新增資料夾（可選）</string>
   <string name="project_working_dir_hint">綁定目錄後，終端與檔案工具預設定位到此目錄，並自動讀取根目錄 AGENTS.md</string>
-  <string name="project_working_dir_workspace_name_placeholder">輸入 /workspace 下的目錄名稱</string>
-  <string name="project_working_dir_android_placeholder">輸入本機資料夾路徑</string>
+  <string name="project_working_dir_android_placeholder">輸入 Android 資料夾路徑</string>
   <string name="project_working_dir_android_example">例如 /storage/emulated/0/Projects/app</string>
   <string name="project_working_dir_linux_preview">Linux · %1$s</string>
   <string name="project_create_confirm">建立</string>
   <string name="project_working_dir_shared_mounts">已設定共享目錄</string>
-  <string name="project_working_dir_existing_list">工作區已有目錄</string>
   <string name="project_working_dir_clear">移除目錄綁定</string>
+  <string name="project_working_dir_linux">Linux 目錄</string>
+  <string name="project_working_dir_linux_placeholder">例如 /workspace/my-app</string>
+  <string name="project_working_dir_android_preview">Android · %1$s</string>
+  <string name="project_working_dir_linux_only">僅 Linux 可見（位於 rootfs 內）</string>
+  <string name="project_working_dir_create_hint">目錄不存在時會在儲存時建立</string>
+  <string name="project_working_dir_linux_not_ready">Linux 環境尚未安裝，安裝後即可使用此目錄</string>
+  <string name="project_working_dir_not_in_linux">此目錄在 Linux 中不可見</string>
+  <string name="project_working_dir_add_mount">新增為共享資料夾</string>
+  <string name="project_working_dir_mount_permission_hint">授予所有檔案存取權限後，可將此目錄共享給 Linux</string>
+  <string name="project_working_dir_browse_linux">選擇 Linux 目錄</string>
+  <string name="project_working_dir_browse_android">選擇 Android 目錄</string>
+  <string name="directory_browser_select">選擇此目錄</string>
+  <string name="directory_browser_linux_not_ready">Linux 環境尚未安裝</string>
+  <string name="directory_browser_root_required">需要 Root 授權</string>
+  <string name="directory_shortcut_workspace">工作區</string>
+  <string name="directory_shortcut_home">主目錄</string>
+  <string name="directory_shortcut_storage">手機儲存空間</string>
+  <string name="directory_shortcut_root">根目錄</string>
+  <string name="directory_shortcut_system_picker">系統檔案選擇器</string>
   <string name="project_hub_empty_title">在這個專案中開始新對話</string>
   <string name="project_hub_empty_hint">相關對話集中收納在一起，自動共享專案背景與工作目錄</string>
   <string name="project_hub_input_placeholder">在「%1$s」中提問</string>
@@ -1519,4 +1539,70 @@
   <plurals name="project_conversation_count">
     <item quantity="other">%1$d 則對話</item>
   </plurals>
+
+  <!-- 檔案工具時間線卡片與完整檢視面板 -->
+  <string name="file_activity_title_edit">編輯 %1$s</string>
+  <string name="file_activity_title_write">寫入 %1$s</string>
+  <string name="file_activity_title_append">追加 %1$s</string>
+  <string name="file_activity_title_read">讀取 %1$s</string>
+  <string name="file_activity_title_grep">搜尋 \"%1$s\"</string>
+  <string name="file_activity_title_glob">尋找 %1$s</string>
+  <string name="file_activity_title_list">列出 %1$s</string>
+  <string name="file_activity_title_stat">檢視 %1$s</string>
+  <plurals name="file_activity_badge_lines">
+    <item quantity="other">%1$d 行</item>
+  </plurals>
+  <plurals name="file_activity_badge_matches">
+    <item quantity="other">%1$d 處</item>
+  </plurals>
+  <plurals name="file_activity_badge_files">
+    <item quantity="other">%1$d 個</item>
+  </plurals>
+  <plurals name="file_activity_badge_items">
+    <item quantity="other">%1$d 項</item>
+  </plurals>
+  <plurals name="file_activity_replacements">
+    <item quantity="other">%1$d 處替換</item>
+  </plurals>
+  <plurals name="file_activity_matched_files">
+    <item quantity="other">命中 %1$d 個檔案</item>
+  </plurals>
+  <plurals name="file_activity_fold_lines">
+    <item quantity="other">省略 %1$d 行</item>
+  </plurals>
+  <plurals name="file_activity_fold_matches">
+    <item quantity="other">省略 %1$d 處符合</item>
+  </plurals>
+  <plurals name="file_activity_fold_items">
+    <item quantity="other">省略 %1$d 項</item>
+  </plurals>
+  <string name="file_activity_open_full_diff">檢視完整 Diff</string>
+  <string name="file_activity_open_full_content">檢視完整內容</string>
+  <string name="file_activity_open_all_matches">檢視全部符合</string>
+  <string name="file_activity_open_all_items">檢視全部項目</string>
+  <string name="file_activity_wrap_on">自動換行</string>
+  <string name="file_activity_wrap_off">橫向捲動</string>
+  <string name="file_activity_truncated_notice">內容較長，僅保留頭尾摘要片段</string>
+  <string name="file_activity_meta_path">路徑</string>
+  <string name="file_activity_meta_kind">類型</string>
+  <string name="file_activity_meta_size">大小</string>
+  <string name="file_activity_meta_env">環境</string>
+  <string name="file_activity_kind_file">檔案</string>
+  <string name="file_activity_copy_content">複製內容</string>
+  <string name="terminal_exit_code_badge">結束 %1$d</string>
+
+  <!-- 上下文壓縮時間線膠囊與摘要抽屜 -->
+  <string name="compaction_marker_done">上下文已壓縮</string>
+  <string name="compaction_view_summary_desc">檢視壓縮後的上下文摘要</string>
+  <string name="compaction_sheet_title">上下文壓縮摘要</string>
+  <plurals name="compaction_covered_turns_short">
+    <item quantity="other">涵蓋 %1$d 輪</item>
+  </plurals>
+  <plurals name="compaction_sheet_covered_turns">
+    <item quantity="other">涵蓋第 1–%1$d 輪</item>
+  </plurals>
+  <string name="compaction_sheet_tokens_before">壓縮前 %1$s tok</string>
+  <string name="compaction_sheet_summary_tokens">摘要 %1$s tok</string>
+  <string name="compaction_sheet_empty_legacy">此筆歷史壓縮記錄未儲存摘要正文。</string>
+  <string name="compaction_sheet_footer_note">此摘要已替代較早對話繼續傳送給模型；原始歷史仍儲存在本機，可按需檢索。</string>
 </resources>

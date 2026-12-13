@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -40,6 +41,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +97,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.AddFolder
 import top.yukonga.miuix.kmp.icon.symbol.Bookmark
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Computer
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Download
@@ -125,9 +129,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 @Stable
-private class PaneBarInsets {
-    var top by mutableStateOf(0.dp)
-    var bottom by mutableStateOf(0.dp)
+private class PaneBarInsets(
+    initialTop: Dp = 0.dp,
+    initialBottom: Dp = 0.dp,
+) {
+    var top by mutableStateOf(initialTop)
+    var bottom by mutableStateOf(initialBottom)
+
+    companion object {
+        // 路由切换短暂离场重建后保留最近一次测得的顶/底栏高度，避免列表内边距与底栏模糊首帧归零跳变。
+        val Saver: Saver<PaneBarInsets, Any> = listSaver(
+            save = { listOf(it.top.value, it.bottom.value) },
+            restore = { saved ->
+                PaneBarInsets(
+                    initialTop = saved.getOrElse(0) { 0f }.dp,
+                    initialBottom = saved.getOrElse(1) { 0f }.dp,
+                )
+            },
+        )
+    }
 }
 
 @Composable
@@ -189,7 +209,7 @@ internal fun ConversationPanePanel(
     }
     val containerColor = conversationPaneContainerColor()
     val paneBackdrop = rememberGlassBackdrop(containerColor)
-    val barInsets = remember { PaneBarInsets() }
+    val barInsets = rememberSaveable(saver = PaneBarInsets.Saver) { PaneBarInsets() }
     val keyboard = LocalSoftwareKeyboardController.current
     val blurFadeDistancePx = with(LocalDensity.current) { 24.dp.toPx() }.coerceAtLeast(1f)
     // 仅在列表实际滚离顶/底边时连续淡入渐进模糊，静止在边界时保持紧致间距且不被外延模糊误伤。
@@ -447,7 +467,7 @@ internal fun ConversationPanePanel(
                                                             painter = rememberSymbolPainter(MiuixIcons.Symbol.AddFolder),
                                                             contentDescription = createLabel,
                                                             modifier = Modifier.size(18.dp),
-                                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.85f),
+                                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                         )
                                                     }
                                                 }
@@ -721,29 +741,34 @@ private fun PaneShortcutsSection(
         ),
     )
 
+    val cardColor = conversationPaneCardColor()
+    val dividerColor = colors.dividerLine.copy(alpha = 0.45f)
+    val dividerStartPadding = ConversationPanelMetrics.RowHorizontalPadding +
+        ConversationPanelMetrics.ShortcutIconSize +
+        ConversationPanelMetrics.ShortcutIconGap
+
+    // 顶部固定功能入口收拢为一张 Miuix 圆角分组卡片，与下方动态对话树清晰分层。
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
             .graphicsLayer {
                 alpha = 1f - 0.58f * selectionProgress()
-            },
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            }
+            .squircleSurface(
+                color = cardColor,
+                cornerRadius = ConversationPanelMetrics.ShortcutCardCornerRadius,
+            ),
     ) {
-        entries.forEach { entry ->
+        entries.forEachIndexed { index, entry ->
             val interactionSource = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(ConversationPanelMetrics.ShortcutRowHeight)
-                    .glassPress(interactionSource, enabled = enabled)
-                    .squircleSurface(
-                        color = Color.Transparent,
-                        cornerRadius = ConversationPanelMetrics.RowCornerRadius,
-                    )
                     .clickable(
                         interactionSource = interactionSource,
-                        indication = null,
+                        indication = LocalIndication.current,
                         enabled = enabled,
                         role = Role.Button,
                         onClick = entry.onClick,
@@ -765,6 +790,23 @@ private fun PaneShortcutsSection(
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = colors.onSurfaceVariantActions,
+                )
+            }
+            if (index < entries.lastIndex) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(
+                        start = dividerStartPadding,
+                        end = ConversationPanelMetrics.RowHorizontalPadding,
+                    ),
+                    thickness = 0.5.dp,
+                    color = dividerColor,
                 )
             }
         }
@@ -850,7 +892,7 @@ private fun PaneSectionHeader(
                     modifier = Modifier
                         .size(13.dp)
                         .graphicsLayer { rotationZ = chevronRotation },
-                    tint = headerColor.copy(alpha = 0.85f),
+                    tint = headerColor.copy(alpha = headerColor.alpha * 0.85f),
                 )
             }
         }
@@ -934,11 +976,8 @@ private fun PaneProjectRow(
     var showMenu by remember { mutableStateOf(false) }
     var rowBounds by remember { mutableStateOf(Rect.Zero) }
     val showMoreButton = expanded || isActiveProject
-    val targetBg = if (isDraftActive) {
-        if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
-    } else {
-        Color.Transparent
-    }
+    val selectedRowColor = if (isDark) Color.White.copy(alpha = 0.09f) else conversationPaneCardColor()
+    val targetBg = if (isDraftActive) selectedRowColor else Color.Transparent
     val bg by animateColorAsState(
         targetValue = targetBg,
         animationSpec = tween(150),
@@ -952,10 +991,10 @@ private fun PaneProjectRow(
     }
     val folderTint = when {
         isDraftActive -> colors.primary
-        expanded -> colors.onSurfaceVariantSummary.copy(alpha = 0.85f)
+        expanded -> colors.onSurfaceVariantSummary.let { it.copy(alpha = it.alpha * 0.85f) }
         else -> colors.onSurface.copy(alpha = 0.82f)
     }
-    val actionTint = colors.onSurfaceVariantSummary.copy(alpha = 0.78f)
+    val actionTint = colors.onSurfaceVariantActions
     val moreLabel = stringResource(R.string.action_more)
     val newChatLabel = stringResource(R.string.project_new_chat_desc, project.name)
 
@@ -1141,10 +1180,11 @@ private fun PaneProjectEmptyRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val emptySummaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
         Text(
             text = stringResource(R.string.project_empty_chats),
             style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp),
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.68f),
+            color = emptySummaryColor.copy(alpha = emptySummaryColor.alpha * 0.75f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1185,7 +1225,7 @@ private fun PaneProjectMoreRow(
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
             ),
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.85f),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             maxLines = 1,
         )
     }
@@ -1220,9 +1260,10 @@ private fun ConversationHistoryRow(
     val isDark = colors.surface.luminance() < 0.5f
     val selected = !selectionMode && isCurrentConversation
 
+    val selectedRowColor = if (isDark) Color.White.copy(alpha = 0.09f) else conversationPaneCardColor()
     val targetBackground = when {
-        selectionMode && checked -> colors.primary.copy(alpha = if (isDark) 0.16f else 0.085f)
-        selected -> if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+        selectionMode && checked -> colors.primary.copy(alpha = if (isDark) 0.16f else 0.09f)
+        selected -> selectedRowColor
         else -> Color.Transparent
     }
     val rowBackground by animateColorAsState(
@@ -1519,6 +1560,7 @@ private fun ConversationHistoryRow(
 @Composable
 private fun EmptyConversations(isSearching: Boolean) {
     val primaryTextColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val secondaryTextColor = primaryTextColor.copy(alpha = primaryTextColor.alpha * 0.78f)
     val badgeBg = conversationPaneCardColor()
 
     Column(
@@ -1541,14 +1583,14 @@ private fun EmptyConversations(isSearching: Boolean) {
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
-                    tint = primaryTextColor.copy(alpha = 0.72f),
+                    tint = secondaryTextColor,
                 )
             } else {
                 Icon(
                     imageVector = ConversationPaneIcons.BrandEta,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
-                    tint = primaryTextColor.copy(alpha = 0.72f),
+                    tint = secondaryTextColor,
                 )
             }
         }
@@ -1566,7 +1608,7 @@ private fun EmptyConversations(isSearching: Boolean) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = stringResource(R.string.conversation_empty_hint),
-                color = primaryTextColor.copy(alpha = 0.75f),
+                color = secondaryTextColor,
                 style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp),
                 textAlign = TextAlign.Center,
             )

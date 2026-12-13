@@ -45,7 +45,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -115,17 +114,18 @@ internal object ConversationPanelMetrics {
     val DockIconSize = 20.dp
     val NewChatIconSize = 19.dp
 
-    val ShortcutRowHeight = 46.dp
+    val ShortcutRowHeight = 48.dp
+    val ShortcutCardCornerRadius = 16.dp
     // MiuixIcons.Symbol 视口四周带安全边距，22.dp 渲染对应约 17.dp 光学主体，匹配 15.5.sp 标题。
     val ShortcutIconSize = 22.dp
     val ShortcutIconGap = 13.dp
 
-    val FirstSectionTopPadding = 20.dp
+    val FirstSectionTopPadding = 18.dp
     val SectionTopPadding = 20.dp
     val SectionBottomPadding = 6.dp
     val RowMinHeight = 46.dp
     val RowGap = 2.dp
-    val RowCornerRadius = 13.dp
+    val RowCornerRadius = 14.dp
     val RowHorizontalPadding = 12.dp
     val RowVerticalPadding = 10.dp
     val CharacterAvatarSize = 24.dp
@@ -137,27 +137,33 @@ internal object ConversationPanelMetrics {
 }
 
 /**
- * 侧栏与外层推移容器共用的纯画布底色。
- *
- * 浅色下在温和浅底与纯白表面之间取清透折中，让无卡片列表保持呼吸感；
- * 深色下使用抬升表面色，确保侧栏与右侧聊天黑底之间边界清晰。
+ * 侧栏与外层推移容器共用的画布底色，直接取当前主题的 `surfaceVariant`，
+ * 在首页 [io.github.mangi.eta.ui.app.HomeChatTheme] 中与聊天主舞台 `surface` 及卡片 `surfaceContainer` 拉开层级。
  */
 @Composable
-internal fun conversationPaneContainerColor(): Color {
+internal fun conversationPaneContainerColor(): Color = MiuixTheme.colorScheme.surfaceVariant
+
+/**
+ * 侧栏内分组卡片与浅色选中态共用的抬升块底色：
+ * 浅色下取 `background`（纯白 / Monet tone 98）浮在柔和浅灰侧栏上，还原 Miuix 灰底白卡观感；
+ * 深色下取 `surfaceContainer`（`#242424` / Monet tone 15），与深灰侧栏拉开清晰层次。
+ */
+@Composable
+internal fun conversationPaneCardColor(): Color {
     val colors = MiuixTheme.colorScheme
-    return if (colors.surface.luminance() > 0.5f) {
-        lerp(colors.surface, colors.surfaceContainer, 0.55f)
+    return if (colors.surface.luminance() < 0.5f) {
+        colors.surfaceContainer
     } else {
-        lerp(colors.surface, colors.surfaceContainer, 0.45f)
+        colors.background
     }
 }
 
 @Composable
-internal fun conversationPaneCardColor(): Color = MiuixTheme.colorScheme.surfaceContainer
-
-@Composable
-internal fun conversationPaneEdgeBorderColor(): Color =
-    MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.42f)
+internal fun conversationPaneEdgeBorderColor(): Color {
+    val colors = MiuixTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    return colors.dividerLine.copy(alpha = if (isDark) 0.62f else 0.42f)
+}
 
 @Composable
 internal fun rememberGlassShadowOutsets(shadow: top.yukonga.miuix.kmp.material.GlassShadow = GlassShadows.Regular): LayerOutsets =
@@ -677,8 +683,8 @@ private fun PaneSelectionBottomBar(
     val enabled = selectedCount > 0
     val moveInteraction = remember { MutableInteractionSource() }
     val deleteInteraction = remember { MutableInteractionSource() }
-    val moveContentColor = if (enabled) colors.onSurface else colors.onSurfaceVariantActions.copy(alpha = 0.45f)
-    val deleteContentColor = if (enabled) colors.error else colors.onSurfaceVariantActions.copy(alpha = 0.45f)
+    val moveContentColor = if (enabled) colors.onSurface else colors.disabledOnSurface
+    val deleteContentColor = if (enabled) colors.error else colors.disabledOnSurface
     val deleteOverlay = if (enabled) {
         colors.error.copy(alpha = if (isDark) 0.16f else 0.08f)
     } else {

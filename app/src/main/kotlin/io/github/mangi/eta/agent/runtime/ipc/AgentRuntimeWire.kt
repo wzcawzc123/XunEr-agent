@@ -186,6 +186,7 @@ internal object AgentRuntimeWire {
     private const val MAX_RESULT_REASONING_CHARS = 32_000
     private const val MAX_DRAIN_CONTENT_CHARS = 16_000
     private const val MAX_DRAIN_REASONING_CHARS = 4_000
+    private const val MAX_COMPACTION_SUMMARY_WIRE_CHARS = 12_000
     private const val TRUNCATED_SUFFIX = "\n\n[跨进程结果过长，已截断]"
     private const val MAX_START_REQUEST_PARCEL_BYTES = 768 * 1024
 
@@ -802,6 +803,12 @@ internal object AgentRuntimeWire {
                 event.tokensAfter?.let { putInt("tokens_after", it) }
                 putString("reason_code", event.reasonCode)
                 if (event.archiveId.isNotBlank()) putString("compaction_archive_id", event.archiveId)
+                if (event.summaryText.isNotBlank()) {
+                    putString("compaction_summary", event.summaryText.take(MAX_COMPACTION_SUMMARY_WIRE_CHARS))
+                }
+                if (event.coveredUserTurns > 0) {
+                    putInt("compaction_covered_turns", event.coveredUserTurns)
+                }
                 event.usage?.takeUnless { it.isEmpty }?.let { putTokenUsage(it, prefix = "compaction_usage_") }
             }
 
@@ -888,10 +895,13 @@ internal object AgentRuntimeWire {
                 putString("name", event.name)
                 putString("args_preview", event.argsPreview)
                 event.command?.let { raw ->
-                    val safeCommand = if (event.name == AgentSubagentToolCatalog.TOOL_NAME) {
-                        SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS) ?: raw
-                    } else {
-                        raw
+                    val safeCommand = when {
+                        event.name == AgentSubagentToolCatalog.TOOL_NAME ->
+                            SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS) ?: raw
+                        event.name in io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog.names ->
+                            io.github.mangi.eta.agent.terminal.files.FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
+                                ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                        else -> raw
                     }
                     putString("command", safeCommand)
                 }
@@ -907,11 +917,14 @@ internal object AgentRuntimeWire {
                 putInt("image_bytes", event.imageBytes)
                 event.success?.let { putBoolean("success", it) }
                 event.command?.let { raw ->
-                    val safeCommand = if (event.name == AgentSubagentToolCatalog.TOOL_NAME) {
-                        SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
-                            ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
-                    } else {
-                        raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                    val safeCommand = when {
+                        event.name == AgentSubagentToolCatalog.TOOL_NAME ->
+                            SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
+                                ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                        event.name in io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog.names ->
+                            io.github.mangi.eta.agent.terminal.files.FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
+                                ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                        else -> raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
                     }
                     putString("command", safeCommand)
                 }
@@ -993,11 +1006,13 @@ internal object AgentRuntimeWire {
             reasonCode = bundle.getString("reason_code").orEmpty(),
             usage = bundle.getTokenUsage(prefix = "compaction_usage_").takeUnless { it.isEmpty },
             archiveId = bundle.getString("compaction_archive_id").orEmpty(),
+            summaryText = bundle.getString("compaction_summary").orEmpty(),
+            coveredUserTurns = bundle.getInt("compaction_covered_turns", 0),
         )
         "model_retry_scheduled" -> AgentEvent.ModelRetryScheduled(
             round = bundle.getInt("round"),
             attempt = bundle.getInt("attempt", 1),
-            maxAttempts = bundle.getInt("max_attempts", 3),
+            maxAttempts = bundle.getInt("max_attempts", 8),
             delayMs = bundle.getInt("delay_ms", 2_000),
             reasonCode = bundle.getString("reason_code").orEmpty(),
         )

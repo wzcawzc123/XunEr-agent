@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.overlay.toolDisplayName
+import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.ui.markdown.StreamingMarkdownState
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -161,18 +162,37 @@ private fun AgentWorkHeader(
     } as? ToolActivityMessageUi
     val summary = remember(messages) { messages.workSummary() }
     val text = when {
-        runningTool != null -> pluralStringResource(
-            R.plurals.work_processing_step,
-            summary.toolCount,
-            summary.toolCount,
-        ) + " · " + runningTool.argumentsSummary.ifBlank { toolDisplayName(runningTool.toolName) }
+        runningTool != null -> {
+            val runningPayload = remember(runningTool.command) {
+                FileActivityPayload.decode(runningTool.command)
+            }
+            val actionLabel = if (runningPayload != null) {
+                rememberFileActivityRowPresentation(
+                    payload = runningPayload,
+                    argumentsSummary = runningTool.argumentsSummary,
+                    outcome = null,
+                    running = true,
+                    failed = false,
+                ).title
+            } else if (runningTool.isTerminalTool()) {
+                extractTerminalFirstCommand(runningTool.command)?.let { cmd ->
+                    "${toolDisplayName(runningTool.toolName)} · $cmd"
+                } ?: runningTool.argumentsSummary.ifBlank { toolDisplayName(runningTool.toolName) }
+            } else {
+                runningTool.argumentsSummary.ifBlank { toolDisplayName(runningTool.toolName) }
+            }
+            pluralStringResource(
+                R.plurals.work_processing_step,
+                summary.toolCount,
+                summary.toolCount,
+            ) + " · " + actionLabel
+        }
         working -> stringResource(R.string.work_analyzing)
         else -> workSummaryText(summary)
     }
     val colors = MiuixTheme.colorScheme
-    val isDark = colors.surface.luminance() < 0.5f
-    val mutedInk = colors.onSurface.copy(alpha = if (isDark) 0.56f else 0.52f)
-    val iconInk = colors.onSurface.copy(alpha = if (isDark) 0.50f else 0.45f)
+    val mutedInk = colors.onSurfaceVariantSummary
+    val iconInk = colors.onSurfaceVariantSummary
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -402,7 +422,7 @@ private fun WorkNodeBadge(icon: VariableSymbol, tone: WorkNodeTone, isDark: Bool
             painter = iconPainter,
             contentDescription = null,
             modifier = Modifier.size(WorkDoneIconSize),
-            tint = colors.onSurface.copy(alpha = if (isDark) 0.46f else 0.40f),
+            tint = colors.onSurfaceVariantActions,
         )
     }
 }
@@ -491,7 +511,7 @@ internal fun ExpandChevron(
         modifier = modifier
             .size(13.dp)
             .graphicsLayer { rotationZ = rotation },
-        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
+        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
     )
 }
 
