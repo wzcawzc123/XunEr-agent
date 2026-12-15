@@ -46,8 +46,9 @@ android {
         // fork.3 取上游 4.0.1（2026121301）基座，versionCode 顺延到 02。
         // fork.4 收起重试通知，versionCode 顺延到 03。
         // fork.5 取上游最新基座（MCP OAuth 2.1 / 终端 UI / Gemini 对齐），versionCode 顺延到 04。
-        versionCode = 2026121304
-        versionName = "4.0.1-fork.5"
+        // fork.6 取上游 d9102fcb（浏览器引擎升级 / 输出长度覆写 / 抽屉状态机），versionCode 按当日日期重新起序。
+        versionCode = 2026121501
+        versionName = "4.0.1-fork.6"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
@@ -177,6 +178,7 @@ dependencies {
     implementation(libs.miuix.nav)
     implementation(libs.miuix.preference)
     implementation(libs.androidx.navigationevent)
+    implementation(libs.androidx.webkit)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.activity.compose)
