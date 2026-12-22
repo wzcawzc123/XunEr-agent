@@ -796,11 +796,13 @@ internal class AgentAppState(
         refreshConversationSummaries()
         val observationJob = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             val client = AgentRuntimeClient(appContext, AndroidAgentLogger)
-            val outcome = client.attachRun(
-                runId = runId,
-                onReplay = { events -> restoreRunEvents(runId, events, replayEpochMs = System.currentTimeMillis()) },
-                onEvent = { event -> enqueueRunEvent(runId, event) },
-            )
+            val outcome = runInterruptible {
+                client.attachRun(
+                    runId = runId,
+                    onReplay = { events -> restoreRunEvents(runId, events, replayEpochMs = System.currentTimeMillis()) },
+                    onEvent = { event -> enqueueRunEvent(runId, event) },
+                )
+            }
             when (outcome) {
                 is AgentRuntimeClient.AttachOutcome.Completed -> {
                     withContext(Dispatchers.Main) {
@@ -2492,7 +2494,7 @@ internal class AgentAppState(
                 }
                 return@launch
             }
-            val result = runInterruptible {
+            val outcome = runInterruptible {
                 AgentRuntimeClient(appContext, AndroidAgentLogger).run(
                     request = AgentRuntimeWire.RunRequest(
                         operation = operation,
@@ -2511,8 +2513,10 @@ internal class AgentAppState(
                     onEvent = { event -> enqueueRunEvent(runId, event) },
                 )
             }
-            withContext(Dispatchers.Main) {
-                applyRunResult(runId, result, acknowledgeRuntimeResult = true)
+            if (outcome is AgentRuntimeClient.RunOutcome.Completed) {
+                withContext(Dispatchers.Main) {
+                    applyRunResult(runId, outcome.result, acknowledgeRuntimeResult = true)
+                }
             }
         }
         runStore.observe(runId, preparationJob)
@@ -2749,13 +2753,16 @@ internal class AgentAppState(
             result.error
         }
         updateRunTrace(runId) { messages ->
-            runMessageProjector.finishContextCompaction(runId,
-                runMessageProjector.finalizeRun(runId, messages),
-                if (result.ok) {
+            runMessageProjector.finishContextCompaction(
+                runId = runId,
+                messages = runMessageProjector.finalizeRun(runId, messages),
+                detail = if (result.ok) {
                     appContext.getString(R.string.ui_misc_compaction_completed)
                 } else {
                     compactionErrorDetail ?: appContext.getString(R.string.ui_misc_compaction_stopped)
-                })
+                },
+                failed = !result.ok,
+            )
         }
         if (result.contextSnapshotRef.isBlank()) {
             applyConversationHistoryResult(runId, result.transcript, result.contextSnapshot, !result.ok || result.contextSnapshot != null)
