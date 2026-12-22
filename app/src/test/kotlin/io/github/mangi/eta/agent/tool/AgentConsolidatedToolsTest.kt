@@ -382,6 +382,7 @@ class AgentConsolidatedToolsTest {
         assertEquals(56, names.size)
         assertTrue(
             setOf(
+                "app_functions",
                 "device_info", "device_control",
                 "calendar", "alarm", "note",
                 "personal_search", "personal_activity", "read_credentials",

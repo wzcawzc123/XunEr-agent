@@ -68,7 +68,7 @@ internal data class AgentWorkSummary(
 )
 
 internal fun List<AgentChatMessageUi>.workSummary(): AgentWorkSummary = AgentWorkSummary(
-    thinkingCount = count { it is ThinkingMessageUi },
+    thinkingCount = count { it is ThinkingMessageUi && it.isVisible },
     toolCount = count { it is ToolActivityMessageUi },
     failedCount = count { it is ToolActivityMessageUi && it.status == ToolActivityStatusUi.Failed },
     // 重试通知收进时间线后，折叠摘要也要如实计数，否则用户看不到「中间重试过几次」。
