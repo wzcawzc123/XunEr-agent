@@ -45,8 +45,8 @@ android {
         // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
         // fork.3 取上游 4.0.1（2026121301）基座，versionCode 顺延到 02。
         // fork.4 收起重试通知，versionCode 顺延到 03。
-        versionCode = 2026121303
-        versionName = "4.0.0-fork.4"
+        versionCode = 2026122502
+        versionName = "4.0.0-fork.4-diag1"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
