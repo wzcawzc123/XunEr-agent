@@ -48,8 +48,9 @@ android {
         // fork.5 取上游最新基座（MCP OAuth 2.1 / 终端 UI / Gemini 对齐），versionCode 顺延到 04。
         // fork.6 取上游 d9102fcb（浏览器引擎升级 / 输出长度覆写 / 抽屉状态机），versionCode 按当日日期重新起序。
         // fork.7 取上游 4.0.2（cac59b1c）：versionCode 跟随上游 2026121601（大于 fork.6，避免判降级），版本名加 fork 后缀。
-        versionCode = 2026121601
-        versionName = "4.0.2-fork.7"
+        // fork.8 追平上游 043e9e95（AppFunctions 工具 / 豆包语音 3.0 / Responses 槽位定稿 / 30fps 步进时钟 / 包体积优化等 14 提交）。
+        versionCode = 2026122401
+        versionName = "4.0.2-fork.8"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
