@@ -2,13 +2,10 @@ package io.github.mangi.eta.ui.components.chat
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -17,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.formatContextUsage
+import androidx.compose.runtime.LaunchedEffect
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
@@ -65,16 +63,11 @@ internal fun AgentContextUsageButton(
         summary.replace('\n', ' '),
     )
     var showPopover by remember { mutableStateOf(false) }
-    var buttonTopPx by remember { mutableFloatStateOf(0f) }
-    var buttonBottomPx by remember { mutableFloatStateOf(0f) }
-    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(showPopover) {
+        android.util.Log.i("EtaPopup", "showPopover -> $showPopover")
+    }
     val popupAnchor = rememberGlassPopupAnchor()
-    val popupLayout = rememberInputBarPopupLayout(
-        inputContainerTopPx = inputContainerTopPx,
-        anchorTopPx = buttonTopPx,
-        anchorBottomPx = buttonBottomPx,
-        measuredHeightPx = measuredPopupHeightPx,
-    )
+    val popupLayout = rememberInputBarPopupLayout(inputContainerTopPx = inputContainerTopPx)
     val indicatorContent: @Composable () -> Unit = {
         CircularProgressIndicator(
             progress = progress ?: 0f,
@@ -93,16 +86,20 @@ internal fun AgentContextUsageButton(
 
     Box(modifier = modifier) {
         IconButton(
-            onClick = { showPopover = !showPopover },
+            onClick = {
+                android.util.Log.i(
+                    "EtaPopup",
+                    "ring click showPopover=$showPopover bottomInset=${popupLayout.bottomInsetPx} " +
+                        "inputTop=$inputContainerTopPx",
+                )
+                // 显式置位而非 toggle：弹层开着时的重复点击由全屏 dismiss 层负责关闭，
+                // 避免任何「翻两次归零」类时序把打开动作抵消掉。
+                showPopover = true
+            },
             minWidth = 34.dp,
             minHeight = 34.dp,
             modifier = Modifier
-                .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 17.dp)
-                .onGloballyPositioned {
-                    val bounds = it.boundsInWindow()
-                    buttonTopPx = bounds.top
-                    buttonBottomPx = bounds.bottom
-                },
+                .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 17.dp),
         ) {
             Box(modifier = Modifier.glassPopupAnchorContent(popupAnchor)) {
                 indicatorContent()
@@ -118,9 +115,8 @@ internal fun AgentContextUsageButton(
             show = showPopover,
             anchor = popupAnchor,
             anchorContent = indicatorContent,
-            gap = popupLayout.gap,
+            bottomInsetPx = popupLayout.bottomInsetPx,
             maxHeight = popupLayout.maxHeight,
-            onMeasured = { measuredPopupHeightPx = it.height },
         )
     }
 }

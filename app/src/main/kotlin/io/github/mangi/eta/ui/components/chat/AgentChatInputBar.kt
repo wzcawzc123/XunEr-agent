@@ -352,7 +352,12 @@ internal fun AgentChatInputBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { coordinates ->
-                    inputContainerTopPx = coordinates.boundsInWindow().top
+                    // 会话切换的转场期间 boundsInWindow() 可能瞬时为 0/错值；
+                    // 只接受合理值，避免布局稳定后不再回调而把错误值固化下来。
+                    val top = coordinates.boundsInWindow().top
+                    if (top > 0f && top != inputContainerTopPx) {
+                        inputContainerTopPx = top
+                    }
                 },
         ) {
             Column(
@@ -647,9 +652,6 @@ private fun ThinkingEffortChip(
     modifier: Modifier = Modifier,
 ) {
     var showPopup by remember { mutableStateOf(false) }
-    var chipTopPx by remember { mutableFloatStateOf(0f) }
-    var chipBottomPx by remember { mutableFloatStateOf(0f) }
-    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
     val active = effort != ReasoningEffort.OFF
     val interactive = enabled && options.size > 1
     val binaryToggleTarget = remember(options, effort) {
@@ -704,12 +706,7 @@ private fun ThinkingEffortChip(
     val accessibilityLabel = stringResource(R.string.chat_reasoning_effort, effort.displayName)
     val interactionSource = remember { MutableInteractionSource() }
     val useTransformPopup = binaryToggleTarget == null
-    val popupLayout = rememberInputBarPopupLayout(
-        inputContainerTopPx = inputContainerTopPx,
-        anchorTopPx = chipTopPx,
-        anchorBottomPx = chipBottomPx,
-        measuredHeightPx = measuredPopupHeightPx,
-    )
+    val popupLayout = rememberInputBarPopupLayout(inputContainerTopPx = inputContainerTopPx)
     val chipContent: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
@@ -743,11 +740,6 @@ private fun ThinkingEffortChip(
                                 anchor = popupAnchor,
                                 cornerRadius = 15.dp,
                             )
-                            .onGloballyPositioned {
-                                val bounds = it.boundsInWindow()
-                                chipTopPx = bounds.top
-                                chipBottomPx = bounds.bottom
-                            }
                     } else {
                         Modifier
                     },
@@ -778,40 +770,42 @@ private fun ThinkingEffortChip(
         ) {
             chipContent()
         }
-        if (binaryToggleTarget == null) {
+        if (binaryToggleTarget == null && showPopup && interactive) {
+            // 与统计弹层同款修复：show=false 立即移除，避免 miuix 收场动画期间
+            // 面板缩回按钮正上方吞掉下一次点击。
             val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
             TopLayer {
-                GlassTransformPopup(
-                    show = showPopup && interactive,
-                    onDismissRequest = { showPopup = false },
-                    anchor = popupAnchor,
-                    backdrop = overlayBackdrop,
-                    gap = popupLayout.gap,
-                    sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
-                    onMeasured = { measuredPopupHeightPx = it.height },
-                    anchorContent = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .heightIn(min = 30.dp)
-                                .clip(CircleShape)
-                                .background(bgColor, CircleShape)
-                                .border(0.5.dp, borderColor, CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            chipContent()
+                InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
+                    GlassTransformPopup(
+                        show = rememberPopupAnimateIn(),
+                        onDismissRequest = { showPopup = false },
+                        anchor = popupAnchor,
+                        backdrop = overlayBackdrop,
+                        sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
+                        anchorContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .heightIn(min = 30.dp)
+                                    .clip(CircleShape)
+                                    .background(bgColor, CircleShape)
+                                    .border(0.5.dp, borderColor, CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                chipContent()
+                            }
+                        },
+                    ) {
+                        options.forEach { option ->
+                            GlassPopupItem(
+                                text = option.displayName,
+                                selected = option == effort,
+                                onClick = {
+                                    showPopup = false
+                                    onEffortChange(option)
+                                },
+                            )
                         }
-                    },
-                ) {
-                    options.forEach { option ->
-                        GlassPopupItem(
-                            text = option.displayName,
-                            selected = option == effort,
-                            onClick = {
-                                showPopup = false
-                                onEffortChange(option)
-                            },
-                        )
                     }
                 }
             }

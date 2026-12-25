@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -236,9 +235,8 @@ internal fun ContextUsageStatsPopoverPopup(
     show: Boolean = true,
     anchor: GlassPopupAnchor? = null,
     anchorContent: (@Composable () -> Unit)? = null,
-    gap: Dp = 0.dp,
+    bottomInsetPx: Int = 0,
     maxHeight: Dp = GlassPopupDefaults.MaxHeight,
-    onMeasured: ((Size) -> Unit)? = null,
 ) {
     val stats = usage.sessionStats
     val cacheHit = if (stats.promptTokens > 0L && stats.cachedTokens > 0L) {
@@ -432,24 +430,29 @@ internal fun ContextUsageStatsPopoverPopup(
     }
     val overlayBackdrop = currentGlassOverlayBackdrop()
     if (anchor != null && anchorContent != null && overlayBackdrop != null) {
-        TopLayer {
-            GlassTransformPopup(
-                show = show,
-                onDismissRequest = onDismissRequest,
-                anchor = anchor,
-                backdrop = overlayBackdrop,
-                gap = gap,
-                sizing = GlassPopupSizing(
-                    minWidth = 256.dp,
-                    maxWidth = 328.dp,
-                    maxHeight = maxHeight,
-                ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                onMeasured = onMeasured,
-                anchorContent = anchorContent,
-                content = body,
-            )
+        // show=false 时立即移除弹层组合：miuix 的收场动画期间面板会缩回按钮正上方，
+        // 其非 interactive 层在 Initial pass 吞掉全部触摸，导致关闭后的下一次点击失效
+        // （实测约 300ms 的点击黑洞）。关闭动画为可接受的取舍。
+        if (show) {
+            TopLayer {
+                InputBarPopupFrame(bottomInsetPx = bottomInsetPx) {
+                    GlassTransformPopup(
+                        show = rememberPopupAnimateIn(),
+                        onDismissRequest = onDismissRequest,
+                        anchor = anchor,
+                        backdrop = overlayBackdrop,
+                        sizing = GlassPopupSizing(
+                            minWidth = 256.dp,
+                            maxWidth = 328.dp,
+                            maxHeight = maxHeight,
+                        ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        anchorContent = anchorContent,
+                        content = body,
+                    )
+                }
+            }
         }
     } else if (show) {
         ChatStatsPopoverPopup(onDismissRequest = onDismissRequest, content = body)
