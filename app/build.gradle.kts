@@ -52,8 +52,9 @@ android {
         // fork.9 修弹层测量反馈环（上下文统计 / 附件菜单 / 思考强度改用窗口底边 insets），versionCode 按当日重新起序。
         // fork.10 修会话切换后点圆环无响应（统一 TopLayer 路径 / 拆 toggle 翻转 / 布局值防御 + 诊断日志）。
         // fork.11 诊断日志改 Log.i（R8 会剥离 Log.d）并把弹层开关提到会话 key 边界外免疫重建。
-        versionCode = 2026122507
-        versionName = "4.0.2-fork.11"
+        // fork.12 弹层关闭立即移除组合，消除 miuix 收场动画期间面板吞触摸的点击黑洞。
+        versionCode = 2026122508
+        versionName = "4.0.2-fork.12"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
