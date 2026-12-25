@@ -274,11 +274,14 @@ internal fun AgentAttachmentPickerButton(
             rememberSymbolVector(MiuixIcons.Symbol.Folder),
             rememberSymbolVector(MiuixIcons.Symbol.Edit),
         )
-        TopLayer {
-            InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
-                GlassTransformPopup(
-                    show = showPopup,
-                    onDismissRequest = { showPopup = false },
+        // 与统计弹层同款修复：show=false 立即移除，避免 miuix 收场动画期间
+        // 面板缩回按钮正上方吞掉下一次点击。
+        if (showPopup) {
+            TopLayer {
+                InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
+                    GlassTransformPopup(
+                        show = true,
+                        onDismissRequest = { showPopup = false },
                     anchor = popupAnchor,
                     backdrop = overlayBackdrop,
                     sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
@@ -301,6 +304,7 @@ internal fun AgentAttachmentPickerButton(
                             },
                         )
                     }
+                }
                 }
             }
         }

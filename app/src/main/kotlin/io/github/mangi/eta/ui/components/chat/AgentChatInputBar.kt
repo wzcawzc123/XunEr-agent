@@ -771,12 +771,14 @@ private fun ThinkingEffortChip(
         ) {
             chipContent()
         }
-        if (binaryToggleTarget == null) {
+        if (binaryToggleTarget == null && showPopup && interactive) {
+            // 与统计弹层同款修复：show=false 立即移除，避免 miuix 收场动画期间
+            // 面板缩回按钮正上方吞掉下一次点击。
             val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
             TopLayer {
                 InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
                     GlassTransformPopup(
-                        show = showPopup && interactive,
+                        show = true,
                         onDismissRequest = { showPopup = false },
                         anchor = popupAnchor,
                         backdrop = overlayBackdrop,

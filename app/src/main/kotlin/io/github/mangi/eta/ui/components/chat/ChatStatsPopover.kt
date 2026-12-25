@@ -435,23 +435,28 @@ internal fun ContextUsageStatsPopoverPopup(
             "backdrop=$overlayBackdrop bottomInset=$bottomInsetPx",
     )
     if (anchor != null && anchorContent != null) {
-        TopLayer {
-            InputBarPopupFrame(bottomInsetPx = bottomInsetPx) {
-                GlassTransformPopup(
-                    show = show,
-                    onDismissRequest = onDismissRequest,
-                    anchor = anchor,
-                    backdrop = overlayBackdrop,
-                    sizing = GlassPopupSizing(
-                        minWidth = 256.dp,
-                        maxWidth = 328.dp,
-                        maxHeight = maxHeight,
-                    ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    anchorContent = anchorContent,
-                    content = body,
-                )
+        // show=false 时立即移除弹层组合：miuix 的收场动画期间面板会缩回按钮正上方，
+        // 其非 interactive 层在 Initial pass 吞掉全部触摸，导致关闭后的下一次点击失效
+        // （实测约 300ms 的点击黑洞）。关闭动画为可接受的取舍。
+        if (show) {
+            TopLayer {
+                InputBarPopupFrame(bottomInsetPx = bottomInsetPx) {
+                    GlassTransformPopup(
+                        show = true,
+                        onDismissRequest = onDismissRequest,
+                        anchor = anchor,
+                        backdrop = overlayBackdrop,
+                        sizing = GlassPopupSizing(
+                            minWidth = 256.dp,
+                            maxWidth = 328.dp,
+                            maxHeight = maxHeight,
+                        ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        anchorContent = anchorContent,
+                        content = body,
+                    )
+                }
             }
         }
     } else if (show) {
