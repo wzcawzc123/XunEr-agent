@@ -51,8 +51,9 @@ android {
         // fork.8 追平上游 043e9e95（AppFunctions 工具 / 豆包语音 3.0 / Responses 槽位定稿 / 30fps 步进时钟 / 包体积优化等 14 提交）。
         // fork.9 修弹层测量反馈环（上下文统计 / 附件菜单 / 思考强度改用窗口底边 insets），versionCode 按当日重新起序。
         // fork.10 修会话切换后点圆环无响应（统一 TopLayer 路径 / 拆 toggle 翻转 / 布局值防御 + 诊断日志）。
-        versionCode = 2026122506
-        versionName = "4.0.2-fork.10"
+        // fork.11 诊断日志改 Log.i（R8 会剥离 Log.d）并把弹层开关提到会话 key 边界外免疫重建。
+        versionCode = 2026122507
+        versionName = "4.0.2-fork.11"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。

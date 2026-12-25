@@ -357,7 +357,7 @@ internal fun AgentChatInputBar(
                     val top = coordinates.boundsInWindow().top
                     if (top > 0f && top != inputContainerTopPx) {
                         inputContainerTopPx = top
-                        android.util.Log.d("EtaPopup", "inputTop -> $top")
+                        android.util.Log.i("EtaPopup", "inputTop -> $top")
                     }
                 },
         ) {

@@ -14,6 +14,9 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.formatContextUsage
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
@@ -25,6 +28,14 @@ import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusWarning
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+
+/**
+ * 圆环统计弹层的开关状态由会话 key 边界之外持有（AgentAppRoot 提供）。
+ * 会话切换会重建整个聊天舞台的 remember 域；状态放在这里可以免疫重建，
+ * 避免「点击后开关被重组重置」这类时序把弹层打开动作抵消掉。
+ * 未提供时退回函数内本地状态（预览/单测环境）。
+ */
+internal val LocalRingPopupState = staticCompositionLocalOf<MutableState<Boolean>?> { null }
 
 @Composable
 internal fun AgentContextUsageButton(
@@ -61,7 +72,13 @@ internal fun AgentContextUsageButton(
         R.string.context_usage_description,
         summary.replace('\n', ' '),
     )
-    var showPopover by remember { mutableStateOf(false) }
+    val externalPopupState = LocalRingPopupState.current
+    val localPopupState = remember { mutableStateOf(false) }
+    val popupState = externalPopupState ?: localPopupState
+    var showPopover by popupState
+    LaunchedEffect(showPopover) {
+        android.util.Log.i("EtaPopup", "showPopover -> $showPopover")
+    }
     val popupAnchor = rememberGlassPopupAnchor()
     val popupLayout = rememberInputBarPopupLayout(inputContainerTopPx = inputContainerTopPx)
     val indicatorContent: @Composable () -> Unit = {
@@ -83,7 +100,7 @@ internal fun AgentContextUsageButton(
     Box(modifier = modifier) {
         IconButton(
             onClick = {
-                android.util.Log.d(
+                android.util.Log.i(
                     "EtaPopup",
                     "ring click showPopover=$showPopover bottomInset=${popupLayout.bottomInsetPx} " +
                         "inputTop=$inputContainerTopPx",

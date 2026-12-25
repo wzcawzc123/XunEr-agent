@@ -75,6 +75,7 @@ import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
+import io.github.mangi.eta.ui.components.chat.LocalRingPopupState
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.pane.rememberConversationPaneState
 import io.github.mangi.eta.ui.layout.DockedConversationPaneMinWidth
@@ -1193,6 +1194,13 @@ fun AgentAppRoot(
                         }
                     }
                     entry<AppRoute.Home>(swipeDismiss = activeSwipeDismiss) {
+                        // 圆环弹层开关持有在会话 key 边界之外，免疫聊天舞台 remember 域的重建；
+                        // 切换会话时显式关闭，语义与弹层随会话切换收起一致。
+                        val ringPopupState = remember { mutableStateOf(false) }
+                        LaunchedEffect(agentState.conversationPaneState.selectedConversationId) {
+                            ringPopupState.value = false
+                        }
+                        CompositionLocalProvider(LocalRingPopupState provides ringPopupState) {
                         HomeChatTheme {
                             RoutedShell(route = AppRoute.Home, applyShellPadding = false) { shellPadding ->
                                 val activeProject = agentState.currentConversationProject
@@ -1239,6 +1247,7 @@ fun AgentAppRoot(
                                     } else null,
                                 )
                             }
+                        }
                         }
                     }
                     entry<AppRoute.Browser> { route ->

@@ -429,7 +429,7 @@ internal fun ContextUsageStatsPopoverPopup(
         }
     }
     val overlayBackdrop = currentGlassOverlayBackdrop()
-    android.util.Log.d(
+    android.util.Log.i(
         "EtaPopup",
         "stats compose show=$show anchor=${anchor != null} anchorContent=${anchorContent != null} " +
             "backdrop=$overlayBackdrop bottomInset=$bottomInsetPx",
