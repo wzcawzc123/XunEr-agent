@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -236,9 +235,8 @@ internal fun ContextUsageStatsPopoverPopup(
     show: Boolean = true,
     anchor: GlassPopupAnchor? = null,
     anchorContent: (@Composable () -> Unit)? = null,
-    gap: Dp = 0.dp,
+    bottomInsetPx: Int = 0,
     maxHeight: Dp = GlassPopupDefaults.MaxHeight,
-    onMeasured: ((Size) -> Unit)? = null,
 ) {
     val stats = usage.sessionStats
     val cacheHit = if (stats.promptTokens > 0L && stats.cachedTokens > 0L) {
@@ -433,23 +431,23 @@ internal fun ContextUsageStatsPopoverPopup(
     val overlayBackdrop = currentGlassOverlayBackdrop()
     if (anchor != null && anchorContent != null && overlayBackdrop != null) {
         TopLayer {
-            GlassTransformPopup(
-                show = show,
-                onDismissRequest = onDismissRequest,
-                anchor = anchor,
-                backdrop = overlayBackdrop,
-                gap = gap,
-                sizing = GlassPopupSizing(
-                    minWidth = 256.dp,
-                    maxWidth = 328.dp,
-                    maxHeight = maxHeight,
-                ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                onMeasured = onMeasured,
-                anchorContent = anchorContent,
-                content = body,
-            )
+            InputBarPopupFrame(bottomInsetPx = bottomInsetPx) {
+                GlassTransformPopup(
+                    show = show,
+                    onDismissRequest = onDismissRequest,
+                    anchor = anchor,
+                    backdrop = overlayBackdrop,
+                    sizing = GlassPopupSizing(
+                        minWidth = 256.dp,
+                        maxWidth = 328.dp,
+                        maxHeight = maxHeight,
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    anchorContent = anchorContent,
+                    content = body,
+                )
+            }
         }
     } else if (show) {
         ChatStatsPopoverPopup(onDismissRequest = onDismissRequest, content = body)

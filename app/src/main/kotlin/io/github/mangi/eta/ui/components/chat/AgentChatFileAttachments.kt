@@ -35,8 +35,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,8 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -90,6 +88,7 @@ import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.LocalWindowComponentFrame
+import top.yukonga.miuix.kmp.window.WindowComponentFrame
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.color
@@ -97,30 +96,29 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 
 internal val ChatInputPopupMargin = 8.dp
 internal val ChatInputActionSize = 40.dp
 internal val ChatInputActionIconSize = 24.dp
 
 internal data class InputBarPopupLayout(
-    val gap: Dp,
     val maxHeight: Dp,
+    val bottomInsetPx: Int,
 )
 
 /**
- * 底部输入区弹窗需悬浮在整块输入容器上方，避免回退向上展开时压住按钮与输入栏本身。
+ * 底部输入区弹层必须停在整块输入容器上方，避免向上展开时压住按钮与输入栏本身。
  *
- * 与 `TopLayerHost` 注入给 `GlassPopupSurface` 的安全区（`systemBars ∪ displayCutout ∪ ime`）
- * 保持一致：先以相同边界判定实际对齐方向，当轻量菜单高度小于输入栏下方剩余空间而触发向下对齐时，
- * 反推 `gap` 使菜单底边始终停在输入栏上方 [ChatInputPopupMargin]。
+ * 不再回传弹层实测高度去反推 `gap`：miuix 的 `onMeasured` 在测量阶段内部触发，把结果写进快照状态会让
+ * 本轮测量失效并反复重测（超长会话重载时布局抖动会持续点燃这条反馈环，表现为点圆环弹层不出现）。
+ * 这里改为把「输入容器顶边以下」整段声明为弹层窗口的不可用区：`GlassPopupSurface` 的安全区并入该底边后，
+ * 库自己的 `placeGlassPopup` 只能向上展开，面板底边被夹在输入容器上方 [ChatInputPopupMargin]。
  */
 internal fun calculateInputBarPopupLayout(
     inputContainerTopPx: Float,
-    anchorTopPx: Float,
-    anchorBottomPx: Float,
-    measuredHeightPx: Float,
+    windowHeightPx: Float,
     statusBarTopPx: Float,
-    windowBottomPx: Float,
     safeMarginPx: Float,
     marginPx: Float,
     density: Float,
@@ -132,36 +130,18 @@ internal fun calculateInputBarPopupLayout(
         defaultMaxHeightDp
     }.coerceIn(96.dp, defaultMaxHeightDp)
 
-    if (inputContainerTopPx <= 0f || anchorBottomPx <= 0f) {
-        return InputBarPopupLayout(gap = 0.dp, maxHeight = maxHeightDp)
+    if (inputContainerTopPx <= 0f) {
+        return InputBarPopupLayout(maxHeight = maxHeightDp, bottomInsetPx = 0)
     }
 
-    val targetBottomPx = inputContainerTopPx - marginPx
-    val baseGapPx = (targetBottomPx - anchorBottomPx).coerceAtMost(0f)
-    val gapPx = if (measuredHeightPx > 0f && anchorTopPx > 0f) {
-        val minTopPx = statusBarTopPx + safeMarginPx
-        val shiftedTop = anchorTopPx + baseGapPx
-        val below = windowBottomPx - safeMarginPx - shiftedTop
-        val above = targetBottomPx - minTopPx
-        val willAlignTop = measuredHeightPx <= below || below >= above
-        if (willAlignTop) {
-            ((targetBottomPx - measuredHeightPx) - anchorTopPx).coerceAtMost(0f)
-        } else {
-            baseGapPx
-        }
-    } else {
-        baseGapPx
-    }
-    return InputBarPopupLayout(gap = (gapPx / density).dp, maxHeight = maxHeightDp)
+    // placeGlassPopup 会把面板底边夹到 window.bottom - safeMargin，故窗口底边取目标底边 + safeMargin。
+    val windowBottomPx = inputContainerTopPx - marginPx + safeMarginPx
+    val bottomInsetPx = (windowHeightPx - windowBottomPx).roundToInt().coerceAtLeast(0)
+    return InputBarPopupLayout(maxHeight = maxHeightDp, bottomInsetPx = bottomInsetPx)
 }
 
 @Composable
-internal fun rememberInputBarPopupLayout(
-    inputContainerTopPx: Float,
-    anchorTopPx: Float,
-    anchorBottomPx: Float,
-    measuredHeightPx: Float,
-): InputBarPopupLayout {
+internal fun rememberInputBarPopupLayout(inputContainerTopPx: Float): InputBarPopupLayout {
     val density = LocalDensity.current
     val existingFrameInsets = LocalWindowComponentFrame.current?.insets
     val baseSafeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)
@@ -171,19 +151,39 @@ internal fun rememberInputBarPopupLayout(
         baseSafeInsets
     }
     val statusBarTopPx = safeInsets.getTop(density).toFloat()
-    val windowBottomPx = LocalWindowInfo.current.containerSize.height - safeInsets.getBottom(density).toFloat()
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height.toFloat()
     return with(density) {
         calculateInputBarPopupLayout(
             inputContainerTopPx = inputContainerTopPx,
-            anchorTopPx = anchorTopPx,
-            anchorBottomPx = anchorBottomPx,
-            measuredHeightPx = measuredHeightPx,
+            windowHeightPx = windowHeightPx,
             statusBarTopPx = statusBarTopPx,
-            windowBottomPx = windowBottomPx,
             safeMarginPx = GlassPopupDefaults.SafeMargin.toPx(),
             marginPx = ChatInputPopupMargin.toPx(),
             density = this.density,
         )
+    }
+}
+
+/**
+ * 把输入容器顶边以下整段声明为弹层窗口的不可用区，让库自己决定展开方向与最终底边。
+ * 纯 insets 推导，不依赖弹层实测高度，测量期不再写任何快照状态。
+ */
+@Composable
+internal fun InputBarPopupFrame(
+    bottomInsetPx: Int,
+    content: @Composable () -> Unit,
+) {
+    val existing = LocalWindowComponentFrame.current
+    val frame = remember(existing, bottomInsetPx) {
+        val reserved = WindowInsets(left = 0, top = 0, right = 0, bottom = bottomInsetPx)
+        WindowComponentFrame(
+            insets = existing?.insets?.union(reserved) ?: reserved,
+            topCornerRadius = existing?.topCornerRadius ?: 0.dp,
+            bottomCornerRadius = existing?.bottomCornerRadius ?: 0.dp,
+        )
+    }
+    CompositionLocalProvider(LocalWindowComponentFrame provides frame) {
+        content()
     }
 }
 
@@ -201,9 +201,6 @@ internal fun AgentAttachmentPickerButton(
     var showPopup by remember { mutableStateOf(false) }
     var showPathDialog by remember { mutableStateOf(false) }
     val pathInputState = remember { TextFieldState() }
-    var buttonTopPx by remember { mutableFloatStateOf(0f) }
-    var buttonBottomPx by remember { mutableFloatStateOf(0f) }
-    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
     val popupAnchor = rememberGlassPopupAnchor()
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(),
@@ -249,12 +246,7 @@ internal fun AgentAttachmentPickerButton(
         }
     }
 
-    val popupLayout = rememberInputBarPopupLayout(
-        inputContainerTopPx = inputContainerTopPx,
-        anchorTopPx = buttonTopPx,
-        anchorBottomPx = buttonBottomPx,
-        measuredHeightPx = measuredPopupHeightPx,
-    )
+    val popupLayout = rememberInputBarPopupLayout(inputContainerTopPx = inputContainerTopPx)
     Box(modifier = modifier) {
         IconButton(
             onClick = { showPopup = true },
@@ -264,12 +256,7 @@ internal fun AgentAttachmentPickerButton(
                 .glassPopupAnchor(
                     anchor = popupAnchor,
                     cornerRadius = 17.dp,
-                )
-                .onGloballyPositioned {
-                    val bounds = it.boundsInWindow()
-                    buttonTopPx = bounds.top
-                    buttonBottomPx = bounds.bottom
-                },
+                ),
         ) {
             Icon(
                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
@@ -288,32 +275,32 @@ internal fun AgentAttachmentPickerButton(
             rememberSymbolVector(MiuixIcons.Symbol.Edit),
         )
         TopLayer {
-            GlassTransformPopup(
-                show = showPopup,
-                onDismissRequest = { showPopup = false },
-                anchor = popupAnchor,
-                backdrop = overlayBackdrop,
-                gap = popupLayout.gap,
-                sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
-                onMeasured = { measuredPopupHeightPx = it.height },
-                anchorContent = {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
-                        contentDescription = null,
-                        modifier = Modifier.size(23.dp),
-                        tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                    )
-                },
-            ) {
-                options.forEachIndexed { index, option ->
-                    GlassPopupItem(
-                        text = option,
-                        icon = optionIcons[index],
-                        onClick = {
-                            showPopup = false
-                            onSelectOption(index)
-                        },
-                    )
+            InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
+                GlassTransformPopup(
+                    show = showPopup,
+                    onDismissRequest = { showPopup = false },
+                    anchor = popupAnchor,
+                    backdrop = overlayBackdrop,
+                    sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
+                    anchorContent = {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                            contentDescription = null,
+                            modifier = Modifier.size(23.dp),
+                            tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                        )
+                    },
+                ) {
+                    options.forEachIndexed { index, option ->
+                        GlassPopupItem(
+                            text = option,
+                            icon = optionIcons[index],
+                            onClick = {
+                                showPopup = false
+                                onSelectOption(index)
+                            },
+                        )
+                    }
                 }
             }
         }

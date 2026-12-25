@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 
@@ -43,87 +44,72 @@ class InputPopupPositionProviderTest {
     }
 
     @Test
-    fun calculateInputBarPopupLayout_placesBottomAboveInputWhenKeyboardClosed() {
-        val density = 3f
+    fun calculateInputBarPopupLayout_reservesWindowBelowInputContainerWhenKeyboardClosed() {
         val layout = calculateInputBarPopupLayout(
             inputContainerTopPx = 2_700f,
-            anchorTopPx = 2_820f,
-            anchorBottomPx = 2_910f,
-            measuredHeightPx = 600f,
+            windowHeightPx = 3_000f,
             statusBarTopPx = 120f,
-            windowBottomPx = 3_000f,
             safeMarginPx = 36f,
             marginPx = 24f,
-            density = density,
+            density = 3f,
+            defaultMaxHeightDp = 416.dp,
         )
 
-        // 目标底边 = 2700 - 24 = 2676；未开键盘时向下空间不足，走底部对齐：gap = 2676 - 2910 = -234px = -78dp
-        assertEquals((-78).dp, layout.gap)
+        // 窗口底边 = 输入容器顶边 - margin + safeMargin；placeGlassPopup 再减 safeMargin 后
+        // 面板底边被夹在输入容器顶边 - margin，与弹层实测高度无关。
+        val windowBottomPx = 3_000 - layout.bottomInsetPx
+        assertEquals(2_712, windowBottomPx)
+        assertEquals(2_676, windowBottomPx - 36)
+        assertEquals(416.dp, layout.maxHeight)
     }
 
     @Test
-    fun calculateInputBarPopupLayout_keepsPopupAboveInputWhenKeyboardOpen() {
-        val density = 3f
-        val anchorTop = 1_620f
-        val measuredHeight = 600f
+    fun calculateInputBarPopupLayout_reservesWindowBelowInputContainerWhenKeyboardOpen() {
         val layout = calculateInputBarPopupLayout(
             inputContainerTopPx = 1_500f,
-            anchorTopPx = anchorTop,
-            anchorBottomPx = 1_710f,
-            measuredHeightPx = measuredHeight,
+            windowHeightPx = 3_000f,
             statusBarTopPx = 120f,
-            windowBottomPx = 3_000f,
             safeMarginPx = 36f,
             marginPx = 24f,
-            density = density,
+            density = 3f,
+            defaultMaxHeightDp = 416.dp,
         )
 
-        // 开键盘时若窗口底边未扣减 IME（仍为 3000），GlassPopupSurface 会选中向下展开（top = anchorTop + gap），
-        // gap 应自动补偿高度使底边仍落在 1500 - 24 = 1476：top = 1476 - 600 = 876 => gap = 876 - 1620 = -744px = -248dp
-        assertEquals((-248).dp, layout.gap)
-        val computedTop = anchorTop + layout.gap.value * density
-        assertEquals(1_476f, computedTop + measuredHeight, 0.01f)
+        val windowBottomPx = 3_000 - layout.bottomInsetPx
+        assertEquals(1_512, windowBottomPx)
+        assertEquals(1_476, windowBottomPx - 36)
+        assertTrue(layout.maxHeight >= 96.dp && layout.maxHeight <= 416.dp)
     }
 
     @Test
-    fun calculateInputBarPopupLayout_opensUpwardDirectlyWhenWindowBottomExcludesIme() {
-        val density = 3f
+    fun calculateInputBarPopupLayout_clampsMaxHeightWhenInputContainerNearStatusBar() {
         val layout = calculateInputBarPopupLayout(
-            inputContainerTopPx = 1_500f,
-            anchorTopPx = 1_620f,
-            anchorBottomPx = 1_710f,
-            measuredHeightPx = 1_050f,
+            inputContainerTopPx = 200f,
+            windowHeightPx = 3_000f,
             statusBarTopPx = 120f,
-            windowBottomPx = 1_800f,
             safeMarginPx = 36f,
             marginPx = 24f,
-            density = density,
+            density = 3f,
+            defaultMaxHeightDp = 416.dp,
         )
 
-        // TopLayerHost 并入 ime 后窗口底边停在键盘顶边（1800），下方余量不足以放下统计卡，
-        // 直接走底部对齐（gap = 1476 - 1710 = -234px = -78dp），首帧即可稳停在输入栏上方 8dp。
-        assertEquals((-78).dp, layout.gap)
+        assertEquals(96.dp, layout.maxHeight)
+        assertEquals(2_788, layout.bottomInsetPx)
     }
 
     @Test
-    fun calculateInputBarPopupLayout_keepsCompactMenuAboveInputWhenWindowBottomExcludesIme() {
-        val density = 3f
-        val anchorTop = 1_620f
-        val measuredHeight = 240f
+    fun calculateInputBarPopupLayout_reservesNothingBeforeFirstLayout() {
         val layout = calculateInputBarPopupLayout(
-            inputContainerTopPx = 1_500f,
-            anchorTopPx = anchorTop,
-            anchorBottomPx = 1_710f,
-            measuredHeightPx = measuredHeight,
+            inputContainerTopPx = 0f,
+            windowHeightPx = 3_000f,
             statusBarTopPx = 120f,
-            windowBottomPx = 1_800f,
             safeMarginPx = 36f,
             marginPx = 24f,
-            density = density,
+            density = 3f,
+            defaultMaxHeightDp = 416.dp,
         )
 
-        // 即使扣除 IME 后，超矮菜单（240px）仍小于移位锚点到键盘顶边的余量，需反推 gap 使其底边贴齐 1476。
-        val computedTop = anchorTop + layout.gap.value * density
-        assertEquals(1_476f, computedTop + measuredHeight, 0.01f)
+        assertEquals(0, layout.bottomInsetPx)
+        assertEquals(416.dp, layout.maxHeight)
     }
 }

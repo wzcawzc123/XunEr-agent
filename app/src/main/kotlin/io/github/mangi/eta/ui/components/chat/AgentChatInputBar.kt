@@ -647,9 +647,6 @@ private fun ThinkingEffortChip(
     modifier: Modifier = Modifier,
 ) {
     var showPopup by remember { mutableStateOf(false) }
-    var chipTopPx by remember { mutableFloatStateOf(0f) }
-    var chipBottomPx by remember { mutableFloatStateOf(0f) }
-    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
     val active = effort != ReasoningEffort.OFF
     val interactive = enabled && options.size > 1
     val binaryToggleTarget = remember(options, effort) {
@@ -704,12 +701,7 @@ private fun ThinkingEffortChip(
     val accessibilityLabel = stringResource(R.string.chat_reasoning_effort, effort.displayName)
     val interactionSource = remember { MutableInteractionSource() }
     val useTransformPopup = binaryToggleTarget == null
-    val popupLayout = rememberInputBarPopupLayout(
-        inputContainerTopPx = inputContainerTopPx,
-        anchorTopPx = chipTopPx,
-        anchorBottomPx = chipBottomPx,
-        measuredHeightPx = measuredPopupHeightPx,
-    )
+    val popupLayout = rememberInputBarPopupLayout(inputContainerTopPx = inputContainerTopPx)
     val chipContent: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
@@ -743,11 +735,6 @@ private fun ThinkingEffortChip(
                                 anchor = popupAnchor,
                                 cornerRadius = 15.dp,
                             )
-                            .onGloballyPositioned {
-                                val bounds = it.boundsInWindow()
-                                chipTopPx = bounds.top
-                                chipBottomPx = bounds.bottom
-                            }
                     } else {
                         Modifier
                     },
@@ -781,37 +768,37 @@ private fun ThinkingEffortChip(
         if (binaryToggleTarget == null) {
             val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
             TopLayer {
-                GlassTransformPopup(
-                    show = showPopup && interactive,
-                    onDismissRequest = { showPopup = false },
-                    anchor = popupAnchor,
-                    backdrop = overlayBackdrop,
-                    gap = popupLayout.gap,
-                    sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
-                    onMeasured = { measuredPopupHeightPx = it.height },
-                    anchorContent = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .heightIn(min = 30.dp)
-                                .clip(CircleShape)
-                                .background(bgColor, CircleShape)
-                                .border(0.5.dp, borderColor, CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            chipContent()
+                InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
+                    GlassTransformPopup(
+                        show = showPopup && interactive,
+                        onDismissRequest = { showPopup = false },
+                        anchor = popupAnchor,
+                        backdrop = overlayBackdrop,
+                        sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
+                        anchorContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .heightIn(min = 30.dp)
+                                    .clip(CircleShape)
+                                    .background(bgColor, CircleShape)
+                                    .border(0.5.dp, borderColor, CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                chipContent()
+                            }
+                        },
+                    ) {
+                        options.forEach { option ->
+                            GlassPopupItem(
+                                text = option.displayName,
+                                selected = option == effort,
+                                onClick = {
+                                    showPopup = false
+                                    onEffortChange(option)
+                                },
+                            )
                         }
-                    },
-                ) {
-                    options.forEach { option ->
-                        GlassPopupItem(
-                            text = option.displayName,
-                            selected = option == effort,
-                            onClick = {
-                                showPopup = false
-                                onEffortChange(option)
-                            },
-                        )
                     }
                 }
             }
