@@ -2,13 +2,10 @@ package io.github.mangi.eta.ui.components.chat
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -65,15 +62,13 @@ internal fun AgentContextUsageButton(
         summary.replace('\n', ' '),
     )
     var showPopover by remember { mutableStateOf(false) }
-    var buttonTopPx by remember { mutableFloatStateOf(0f) }
-    var buttonBottomPx by remember { mutableFloatStateOf(0f) }
-    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
     val popupAnchor = rememberGlassPopupAnchor()
+    // diag: 撤掉 buttonTop/buttonBottom/measuredHeight 反馈链，仅保留按输入栏位置算的 maxHeight；gap 固定 0（fork.2 的直接定位方式）
     val popupLayout = rememberInputBarPopupLayout(
         inputContainerTopPx = inputContainerTopPx,
-        anchorTopPx = buttonTopPx,
-        anchorBottomPx = buttonBottomPx,
-        measuredHeightPx = measuredPopupHeightPx,
+        anchorTopPx = 0f,
+        anchorBottomPx = 0f,
+        measuredHeightPx = 0f,
     )
     val indicatorContent: @Composable () -> Unit = {
         CircularProgressIndicator(
@@ -96,13 +91,7 @@ internal fun AgentContextUsageButton(
             onClick = { showPopover = !showPopover },
             minWidth = 34.dp,
             minHeight = 34.dp,
-            modifier = Modifier
-                .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 17.dp)
-                .onGloballyPositioned {
-                    val bounds = it.boundsInWindow()
-                    buttonTopPx = bounds.top
-                    buttonBottomPx = bounds.bottom
-                },
+            modifier = Modifier.glassPopupAnchor(anchor = popupAnchor, cornerRadius = 17.dp),
         ) {
             Box(modifier = Modifier.glassPopupAnchorContent(popupAnchor)) {
                 indicatorContent()
@@ -118,9 +107,8 @@ internal fun AgentContextUsageButton(
             show = showPopover,
             anchor = popupAnchor,
             anchorContent = indicatorContent,
-            gap = popupLayout.gap,
+            gap = 0.dp,
             maxHeight = popupLayout.maxHeight,
-            onMeasured = { measuredPopupHeightPx = it.height },
         )
     }
 }
