@@ -82,7 +82,16 @@ internal fun AgentContextUsageButton(
 
     Box(modifier = modifier) {
         IconButton(
-            onClick = { showPopover = !showPopover },
+            onClick = {
+                android.util.Log.d(
+                    "EtaPopup",
+                    "ring click showPopover=$showPopover bottomInset=${popupLayout.bottomInsetPx} " +
+                        "inputTop=$inputContainerTopPx",
+                )
+                // 显式置位而非 toggle：弹层开着时的重复点击由全屏 dismiss 层负责关闭，
+                // 避免任何「翻两次归零」类时序把打开动作抵消掉。
+                showPopover = true
+            },
             minWidth = 34.dp,
             minHeight = 34.dp,
             modifier = Modifier

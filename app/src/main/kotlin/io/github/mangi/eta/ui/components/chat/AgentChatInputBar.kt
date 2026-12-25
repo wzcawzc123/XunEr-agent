@@ -352,7 +352,13 @@ internal fun AgentChatInputBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { coordinates ->
-                    inputContainerTopPx = coordinates.boundsInWindow().top
+                    // 会话切换的转场期间 boundsInWindow() 可能瞬时为 0/错值；
+                    // 只接受合理值，避免布局稳定后不再回调而把错误值固化下来。
+                    val top = coordinates.boundsInWindow().top
+                    if (top > 0f && top != inputContainerTopPx) {
+                        inputContainerTopPx = top
+                        android.util.Log.d("EtaPopup", "inputTop -> $top")
+                    }
                 },
         ) {
             Column(

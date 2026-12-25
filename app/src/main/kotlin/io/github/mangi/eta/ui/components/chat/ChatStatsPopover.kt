@@ -429,7 +429,12 @@ internal fun ContextUsageStatsPopoverPopup(
         }
     }
     val overlayBackdrop = currentGlassOverlayBackdrop()
-    if (anchor != null && anchorContent != null && overlayBackdrop != null) {
+    android.util.Log.d(
+        "EtaPopup",
+        "stats compose show=$show anchor=${anchor != null} anchorContent=${anchorContent != null} " +
+            "backdrop=$overlayBackdrop bottomInset=$bottomInsetPx",
+    )
+    if (anchor != null && anchorContent != null) {
         TopLayer {
             InputBarPopupFrame(bottomInsetPx = bottomInsetPx) {
                 GlassTransformPopup(
