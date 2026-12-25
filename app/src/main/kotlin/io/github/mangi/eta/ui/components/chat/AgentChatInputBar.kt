@@ -778,7 +778,7 @@ private fun ThinkingEffortChip(
             TopLayer {
                 InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
                     GlassTransformPopup(
-                        show = true,
+                        show = rememberPopupAnimateIn(),
                         onDismissRequest = { showPopup = false },
                         anchor = popupAnchor,
                         backdrop = overlayBackdrop,

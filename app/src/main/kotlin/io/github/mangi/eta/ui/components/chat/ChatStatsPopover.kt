@@ -442,7 +442,7 @@ internal fun ContextUsageStatsPopoverPopup(
             TopLayer {
                 InputBarPopupFrame(bottomInsetPx = bottomInsetPx) {
                     GlassTransformPopup(
-                        show = true,
+                        show = rememberPopupAnimateIn(),
                         onDismissRequest = onDismissRequest,
                         anchor = anchor,
                         backdrop = overlayBackdrop,

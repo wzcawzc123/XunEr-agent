@@ -165,6 +165,17 @@ internal fun rememberInputBarPopupLayout(inputContainerTopPx: Float): InputBarPo
 }
 
 /**
+ * 弹层挂载后延迟一帧才置 true，让 GlassTransformPopup 的进场变形动画正常播放
+ * （直接以 show=true 挂载会让 transition 从终态开始，开场动效消失）。
+ */
+@Composable
+internal fun rememberPopupAnimateIn(): Boolean {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    return shown
+}
+
+/**
  * 把输入容器顶边以下整段声明为弹层窗口的不可用区，让库自己决定展开方向与最终底边。
  * 纯 insets 推导，不依赖弹层实测高度，测量期不再写任何快照状态。
  */
@@ -280,7 +291,7 @@ internal fun AgentAttachmentPickerButton(
             TopLayer {
                 InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
                     GlassTransformPopup(
-                        show = true,
+                        show = rememberPopupAnimateIn(),
                         onDismissRequest = { showPopup = false },
                     anchor = popupAnchor,
                     backdrop = overlayBackdrop,
