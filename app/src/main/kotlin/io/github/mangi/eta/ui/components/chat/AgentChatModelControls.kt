@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.formatContextUsage
-import androidx.compose.runtime.LaunchedEffect
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
@@ -63,9 +62,6 @@ internal fun AgentContextUsageButton(
         summary.replace('\n', ' '),
     )
     var showPopover by remember { mutableStateOf(false) }
-    LaunchedEffect(showPopover) {
-        android.util.Log.i("EtaPopup", "showPopover -> $showPopover")
-    }
     val popupAnchor = rememberGlassPopupAnchor()
     val popupLayout = rememberInputBarPopupLayout(inputContainerTopPx = inputContainerTopPx)
     val indicatorContent: @Composable () -> Unit = {
@@ -86,16 +82,7 @@ internal fun AgentContextUsageButton(
 
     Box(modifier = modifier) {
         IconButton(
-            onClick = {
-                android.util.Log.i(
-                    "EtaPopup",
-                    "ring click showPopover=$showPopover bottomInset=${popupLayout.bottomInsetPx} " +
-                        "inputTop=$inputContainerTopPx",
-                )
-                // 显式置位而非 toggle：弹层开着时的重复点击由全屏 dismiss 层负责关闭，
-                // 避免任何「翻两次归零」类时序把打开动作抵消掉。
-                showPopover = true
-            },
+            onClick = { showPopover = !showPopover },
             minWidth = 34.dp,
             minHeight = 34.dp,
             modifier = Modifier
