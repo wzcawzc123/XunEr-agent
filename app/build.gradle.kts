@@ -1,3 +1,6 @@
+import java.io.StringReader
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,15 +8,38 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-val releaseStoreFile = System.getenv("ETA_RELEASE_STORE_FILE")
-val releaseStorePassword = System.getenv("ETA_RELEASE_STORE_PASSWORD")
-val releaseKeyAlias = System.getenv("ETA_RELEASE_KEY_ALIAS")
-val releaseKeyPassword = System.getenv("ETA_RELEASE_KEY_PASSWORD")
+val localProperties = Properties().apply {
+    providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+        .asText
+        .orNull
+        ?.let { load(StringReader(it)) }
+}
+
+val versionProperties = Properties().apply {
+    val content = providers.fileContents(rootProject.layout.projectDirectory.file("version.properties"))
+        .asText
+        .orNull
+        ?: error("缺少根目录 version.properties")
+    load(StringReader(content))
+}
+val appVersionCode = versionProperties.getProperty("versionCode")?.trim()?.toIntOrNull()
+    ?: error("version.properties 缺少有效的整数 versionCode")
+val appVersionName = versionProperties.getProperty("versionName")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: error("version.properties 缺少有效的 versionName")
+
+fun signingOption(name: String): String? =
+    providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+        ?: localProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingOption("ETA_RELEASE_STORE_FILE")
+val releaseStorePassword = signingOption("ETA_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = signingOption("ETA_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = signingOption("ETA_RELEASE_KEY_PASSWORD")
 val hasReleaseSigning = listOf(
     releaseStoreFile,
     releaseStorePassword,
     releaseKeyAlias,
-    releaseKeyPassword
+    releaseKeyPassword,
 ).all { !it.isNullOrBlank() }
 
 java {
@@ -42,18 +68,9 @@ android {
         applicationId = "io.github.mangi.eta"
         minSdk = 34
         targetSdk = 37
-        // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
-        // fork.3 取上游 4.0.1（2026121301）基座，versionCode 顺延到 02。
-        // fork.4 收起重试通知，versionCode 顺延到 03。
-        // fork.5 取上游最新基座（MCP OAuth 2.1 / 终端 UI / Gemini 对齐），versionCode 顺延到 04。
-        // fork.6 取上游 d9102fcb（浏览器引擎升级 / 输出长度覆写 / 抽屉状态机），versionCode 按当日日期重新起序。
-        // fork.7 取上游 4.0.2（cac59b1c）：versionCode 跟随上游 2026121601（大于 fork.6，避免判降级），版本名加 fork 后缀。
-        // fork.8 追平上游 043e9e95（AppFunctions 工具 / 豆包语音 3.0 / Responses 槽位定稿 / 30fps 步进时钟 / 包体积优化等 14 提交）。
-        // fork.14 基于 fork.8 干净重做弹层修复（位置 insets + 布局防御 + 收场点击黑洞），
-        // fork.15 评审清理：删诊断日志、还原 toggle、body remember、降级分支注释。
-        // 曾经历 fork.9~13 的试验序列，根因审核后剔除误判项收口；历史保留在 v4.0.2-fork.9~13 tag。
-        versionCode = 2026122511
-        versionName = "4.0.2-fork.15"
+        // 版本号维护在根目录 version.properties，单独提交版本号更新不触发 main 分支 CI 构建。
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
@@ -63,8 +80,11 @@ android {
 
     signingConfigs {
         if (hasReleaseSigning) {
+            val rawStorePath = requireNotNull(releaseStoreFile)
+            val resolvedStoreFile = file(rawStorePath).takeIf { it.exists() }
+                ?: rootProject.file(rawStorePath)
             create("release") {
-                storeFile = file(requireNotNull(releaseStoreFile))
+                storeFile = resolvedStoreFile
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -74,8 +94,11 @@ android {
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".debug"
             // 版本名带构建类型标记，设置页与 APK 文件名据此区分 Debug 包
             versionNameSuffix = "-debug" + buildMetadataSuffix
+            // CI 或本地提供发布证书时复用固定签名，确保 Debug 包可连续覆盖安装
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             isMinifyEnabled = false
             isPseudoLocalesEnabled = true
         }

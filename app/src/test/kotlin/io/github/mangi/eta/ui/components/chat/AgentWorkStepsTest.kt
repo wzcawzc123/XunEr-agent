@@ -1,7 +1,5 @@
 package io.github.mangi.eta.ui.components.chat
 
-import io.github.mangi.eta.ui.model.SystemNoticeCode
-import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
@@ -111,19 +109,6 @@ class AgentWorkStepsTest {
     @Test
     fun runningToolHasNoOutcome() {
         assertNull(tool("t1", "read_file", status = ToolActivityStatusUi.Running, resultSummary = "x").outcomeLine())
-    }
-
-    @Test
-    fun retryNoticesStayIndividualAndAreCounted() {
-        // 重试通知并入工作过程后仍是独立节点（不与工具分组合并），且摘要如实计数。
-        val messages = listOf(
-            tool("t1", "read_file"),
-            SystemNoticeMessageUi(id = "retry-1", code = SystemNoticeCode.ModelRetry, detail = "第 1 次"),
-            SystemNoticeMessageUi(id = "retry-2", code = SystemNoticeCode.ModelRetry, detail = "第 2 次"),
-        )
-
-        assertEquals(listOf("t1", "retry-1", "retry-2"), messages.toWorkSteps().map { it.key })
-        assertEquals(2, messages.workSummary().retryCount)
     }
 
     private fun tool(
