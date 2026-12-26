@@ -50,9 +50,10 @@ android {
         // fork.7 取上游 4.0.2（cac59b1c）：versionCode 跟随上游 2026121601（大于 fork.6，避免判降级），版本名加 fork 后缀。
         // fork.8 追平上游 043e9e95（AppFunctions 工具 / 豆包语音 3.0 / Responses 槽位定稿 / 30fps 步进时钟 / 包体积优化等 14 提交）。
         // fork.14 基于 fork.8 干净重做弹层修复（位置 insets + 布局防御 + 收场点击黑洞），
+        // fork.15 评审清理：删诊断日志、还原 toggle、body remember、降级分支注释。
         // 曾经历 fork.9~13 的试验序列，根因审核后剔除误判项收口；历史保留在 v4.0.2-fork.9~13 tag。
-        versionCode = 2026122510
-        versionName = "4.0.2-fork.14"
+        versionCode = 2026122511
+        versionName = "4.0.2-fork.15"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
