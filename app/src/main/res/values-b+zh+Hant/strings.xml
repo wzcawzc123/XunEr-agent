@@ -849,6 +849,8 @@
   <string name="tool_ui_set_volume_85a691">設定音量</string>
   <string name="tool_ui_read_pictures_ae993b">讀取圖片</string>
   <string name="tool_ui_read_pictures_of_known_paths_and_hand_them_over__7f9569">讀取已知路徑的圖片並交給視覺模型解讀</string>
+  <string name="tool_ui_show_image">顯示圖片</string>
+  <string name="tool_ui_show_image_description">將本機圖片以卡片形式直接顯示在對話介面中</string>
   <string name="tool_ui_read_the_current_node_and_attach_the_original_im_df1fec">讀取目前節點，必要時附原圖</string>
   <string name="tool_ui_read_the_current_notification_title_and_text_0faee7">讀取目前通知標題與正文</string>
   <string name="tool_ui_read_the_network_credentials_saved_by_the_phone_96d43a">讀取手機儲存的網路憑證</string>
@@ -1721,8 +1723,12 @@
   <string name="magpie_msg_check_update_failed">檢查 Magpie 更新失敗</string>
   <string name="magpie_msg_start_failed">啟動本機 Magpie 閘道失敗</string>
   <string name="magpie_msg_start_exited_early">Magpie 啟動後提前結束，請檢視執行日誌排查原因。</string>
+  <string name="magpie_msg_start_timeout">Magpie 啟動逾時，閘道連接埠尚未就緒，請稍後重試或檢視執行日誌。</string>
   <string name="magpie_msg_stop_failed">停止本機 Magpie 閘道失敗</string>
   <string name="magpie_msg_open_web_failed">無法開啟 Magpie 管理頁</string>
   <string name="magpie_msg_install_failed">安裝失敗：%1$s</string>
   <string name="magpie_err_gateway_not_running">本機 Magpie 閘道未執行，請於 Linux 工具環境 → Magpie 中啟動。</string>
+  <string name="magpie_err_background_start_not_allowed">目前處於背景，系統限制無法自動啟動本機 Magpie 閘道，請返回 Eta 後重試。</string>
+  <string name="magpie_err_max_tasks_reached">背景守護任務數量已達上限，無法自動啟動本機 Magpie 閘道，請先停止部分背景任務。</string>
+  <string name="magpie_err_auto_start_failed">自動啟動本機 Magpie 閘道失敗，請於 Linux 工具環境 → Magpie 中檢視狀態與日誌。</string>
 </resources>

@@ -438,28 +438,25 @@ internal fun ContextUsageStatsPopoverPopup(
 
     val overlayBackdrop = currentGlassOverlayBackdrop()
     if (anchor != null && anchorContent != null && overlayBackdrop != null) {
-        // show=false 时立即移除弹层组合：miuix 的收场动画期间面板会缩回按钮正上方，
-        // 其非 interactive 层在 Initial pass 吞掉全部触摸，导致关闭后的下一次点击失效
-        // （实测约 300ms 的点击黑洞）。关闭动画为可接受的取舍。
-        if (show) {
-            TopLayer {
-                InputBarPopupFrame(bottomInsetPx = bottomInsetPx) {
-                    GlassTransformPopup(
-                        show = rememberPopupAnimateIn(),
-                        onDismissRequest = onDismissRequest,
-                        anchor = anchor,
-                        backdrop = overlayBackdrop,
-                        sizing = GlassPopupSizing(
-                            minWidth = 256.dp,
-                            maxWidth = 328.dp,
-                            maxHeight = maxHeight,
-                        ),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                        anchorContent = anchorContent,
-                        content = body,
-                    )
-                }
+        // miuix 0.9.5-rc07 已修复收场动画期间吞触摸（#551/#556，dismissible=show），
+        // 原「show=false 即卸载弹层」workaround 已撤销，关闭动画恢复。
+        TopLayer {
+            InputBarPopupFrame(bottomInsetPx = bottomInsetPx) {
+                GlassTransformPopup(
+                    show = show,
+                    onDismissRequest = onDismissRequest,
+                    anchor = anchor,
+                    backdrop = overlayBackdrop,
+                    sizing = GlassPopupSizing(
+                        minWidth = 256.dp,
+                        maxWidth = 328.dp,
+                        maxHeight = maxHeight,
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    anchorContent = anchorContent,
+                    content = body,
+                )
             }
         }
     } else if (show) {

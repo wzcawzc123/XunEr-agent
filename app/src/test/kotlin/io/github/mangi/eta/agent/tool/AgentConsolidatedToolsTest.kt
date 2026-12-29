@@ -379,7 +379,8 @@ class AgentConsolidatedToolsTest {
             capabilities = AgentToolCapabilities(rootAvailable = true, lsposedAvailable = true),
         )
         val names = full.toolNames()
-        assertEquals(60, names.size)
+        // 上游 4.0.3 新增 show_image 工具（228138f4），目录总数随之 +1。
+        assertEquals(61, names.size)
         assertTrue(
             setOf(
                 "app_functions",

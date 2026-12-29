@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -171,17 +172,6 @@ internal fun rememberInputBarPopupLayout(inputContainerTopPx: Float): InputBarPo
             density = this.density,
         )
     }
-}
-
-/**
- * 弹层挂载后延迟一帧才置 true，让 GlassTransformPopup 的进场变形动画正常播放
- * （直接以 show=true 挂载会让 transition 从终态开始，开场动效消失）。
- */
-@Composable
-internal fun rememberPopupAnimateIn(): Boolean {
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    return shown
 }
 
 /**
@@ -316,60 +306,56 @@ internal fun AgentAttachmentPickerButton(
         )
         val referenceIcon = rememberSymbolVector(MiuixIcons.Symbol.Link)
         val commandIcon = rememberSymbolVector(MiuixIcons.Symbol.Widget)
-        // 与统计弹层同款修复：show=false 立即移除，避免 miuix 收场动画期间
-        // 面板缩回按钮正上方吞掉下一次点击。
-        if (showPopup) {
-            TopLayer {
-                InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
-                    GlassTransformPopup(
-                        show = rememberPopupAnimateIn(),
-                        onDismissRequest = { showPopup = false },
-                        anchor = popupAnchor,
-                        backdrop = overlayBackdrop,
-                        sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
-                        anchorContent = {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
-                                contentDescription = null,
-                                modifier = Modifier.size(23.dp),
-                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                            )
-                        },
-                    ) {
-                        options.forEachIndexed { index, option ->
+        TopLayer {
+            InputBarPopupFrame(bottomInsetPx = popupLayout.bottomInsetPx) {
+                GlassTransformPopup(
+                    show = showPopup,
+                    onDismissRequest = { showPopup = false },
+                    anchor = popupAnchor,
+                    backdrop = overlayBackdrop,
+                    sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
+                    anchorContent = {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                            contentDescription = null,
+                            modifier = Modifier.size(23.dp),
+                            tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                        )
+                    },
+                ) {
+                    options.forEachIndexed { index, option ->
+                        GlassPopupItem(
+                            text = option,
+                            icon = optionIcons[index],
+                            onClick = {
+                                showPopup = false
+                                onSelectOption(index)
+                            },
+                        )
+                    }
+                    if (onTriggerReference != null || onTriggerCommand != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (onTriggerReference != null) {
                             GlassPopupItem(
-                                text = option,
-                                icon = optionIcons[index],
+                                text = "引用上下文 (@)",
+                                icon = referenceIcon,
                                 onClick = {
                                     showPopup = false
-                                    onSelectOption(index)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTriggerReference()
                                 },
                             )
                         }
-                        if (onTriggerReference != null || onTriggerCommand != null) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            if (onTriggerReference != null) {
-                                GlassPopupItem(
-                                    text = "引用上下文 (@)",
-                                    icon = referenceIcon,
-                                    onClick = {
-                                        showPopup = false
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onTriggerReference()
-                                    },
-                                )
-                            }
-                            if (onTriggerCommand != null) {
-                                GlassPopupItem(
-                                    text = "快捷命令 (/)",
-                                    icon = commandIcon,
-                                    onClick = {
-                                        showPopup = false
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onTriggerCommand()
-                                    },
-                                )
-                            }
+                        if (onTriggerCommand != null) {
+                            GlassPopupItem(
+                                text = "快捷命令 (/)",
+                                icon = commandIcon,
+                                onClick = {
+                                    showPopup = false
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTriggerCommand()
+                                },
+                            )
                         }
                     }
                 }
@@ -447,7 +433,7 @@ internal fun PendingFileReferenceStrip(
                     .height(42.dp)
                     .widthIn(max = 250.dp)
                     .squircleSurface(
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh,
+                        color = MiuixTheme.colorScheme.surfaceContainer,
                         cornerRadius = 12.dp,
                     )
                     .squircleBorder(
@@ -523,32 +509,57 @@ internal fun Modifier.attachmentItemEntrance(): Modifier = composed {
     }
 }
 
+/**
+ * 已发送文件附件与图片附件保持同一排布语言：独立于文字气泡上方右对齐，
+ * 避免在宽文字气泡左上角形成卡片套娃与大片留白。
+ */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun SentFileReferenceFlow(
     references: List<AgentFileReference>,
+    assistantOverlay: Boolean = false,
+    overlaySurfaceColor: Color = MiuixTheme.colorScheme.surfaceContainer,
+    highlightBorder: Boolean = false,
+    highlightColor: Color = MiuixTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
 ) {
+    val cornerRadius = if (assistantOverlay) 10.dp else 14.dp
+    val surfaceColor = if (assistantOverlay) {
+        overlaySurfaceColor
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
+    }
+    val textColor = if (assistantOverlay) {
+        MiuixTheme.colorScheme.onSurface
+    } else {
+        MiuixTheme.colorScheme.onSurfaceContainer
+    }
     FlowRow(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         references.forEach { reference ->
             Row(
                 modifier = Modifier
-                    .height(38.dp)
-                    .widthIn(max = 280.dp)
+                    .height(if (assistantOverlay) 34.dp else 38.dp)
+                    .widthIn(max = if (assistantOverlay) 248.dp else 280.dp)
                     .squircleSurface(
-                        color = MiuixTheme.colorScheme.surface,
-                        cornerRadius = 12.dp,
+                        color = surfaceColor,
+                        cornerRadius = cornerRadius,
                     )
-                    .squircleBorder(
-                        width = 0.5.dp,
-                        color = MiuixTheme.colorScheme.outline.copy(alpha = 0.45f),
-                        cornerRadius = 12.dp,
+                    .then(
+                        if (highlightBorder) {
+                            Modifier.squircleBorder(
+                                width = 1.dp,
+                                color = highlightColor,
+                                cornerRadius = cornerRadius,
+                            )
+                        } else {
+                            Modifier
+                        },
                     )
-                    .padding(horizontal = 11.dp),
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -568,7 +579,7 @@ internal fun SentFileReferenceFlow(
                     text = reference.displayName +
                         if (reference.kind == AgentFileReferenceKind.Directory) "/" else "",
                     style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    color = textColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
