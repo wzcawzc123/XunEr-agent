@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.components.chat
 
+import android.util.Log
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -230,6 +232,7 @@ internal fun AgentChatInputBar(
     var syncedConversationKey by remember { mutableStateOf(conversationKey) }
     LaunchedEffect(conversationKey) {
         if (conversationKey != syncedConversationKey) {
+            Log.i("EtaPopup", "conversation switch key=$conversationKey")
             syncedConversationKey = conversationKey
             dictation.cancel()
             if (textFieldState.text.toString() != input) {

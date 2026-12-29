@@ -1,7 +1,10 @@
 package io.github.mangi.eta.ui.components.chat
 
+import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +78,16 @@ internal fun AgentContextUsageButton(
         anchorBottomPx = buttonBottomPx,
         measuredHeightPx = measuredPopupHeightPx,
     )
+    LaunchedEffect(showPopover, inputContainerTopPx, popupLayout) {
+        Log.i(
+            "EtaPopup",
+            "ring state show=$showPopover inputTop=$inputContainerTopPx anchorT=$buttonTopPx anchorB=$buttonBottomPx measured=$measuredPopupHeightPx gap=${popupLayout.gap} maxH=${popupLayout.maxHeight}",
+        )
+    }
+    DisposableEffect(Unit) {
+        Log.i("EtaPopup", "ring composed")
+        onDispose { Log.i("EtaPopup", "ring disposed") }
+    }
     val indicatorContent: @Composable () -> Unit = {
         CircularProgressIndicator(
             progress = progress ?: 0f,
@@ -93,7 +106,10 @@ internal fun AgentContextUsageButton(
 
     Box(modifier = modifier) {
         IconButton(
-            onClick = { showPopover = !showPopover },
+            onClick = {
+                Log.i("EtaPopup", "ring click before show=$showPopover")
+                showPopover = !showPopover
+            },
             minWidth = 34.dp,
             minHeight = 34.dp,
             modifier = Modifier
@@ -114,7 +130,10 @@ internal fun AgentContextUsageButton(
             detailText = detail,
             canCompact = canCompact,
             onCompact = onCompact,
-            onDismissRequest = { showPopover = false },
+            onDismissRequest = {
+                Log.i("EtaPopup", "ring dismiss")
+                showPopover = false
+            },
             show = showPopover,
             anchor = popupAnchor,
             anchorContent = indicatorContent,

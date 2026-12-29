@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.components.chat
 
+import android.util.Log
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -431,6 +434,12 @@ internal fun ContextUsageStatsPopoverPopup(
         }
     }
     val overlayBackdrop = currentGlassOverlayBackdrop()
+    LaunchedEffect(show, overlayBackdrop != null) {
+        Log.i(
+            "EtaPopup",
+            "stats popup show=$show backdrop=${overlayBackdrop != null} anchor=${anchor != null} anchorContent=${anchorContent != null}",
+        )
+    }
     if (anchor != null && anchorContent != null && overlayBackdrop != null) {
         TopLayer {
             GlassTransformPopup(
