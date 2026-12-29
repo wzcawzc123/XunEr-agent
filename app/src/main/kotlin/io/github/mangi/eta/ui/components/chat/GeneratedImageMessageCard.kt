@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -129,6 +129,7 @@ internal fun GeneratedImageMessageCard(
                         isError = false,
                         title = message.resultSummary ?: stringResource(R.string.imagegen_card_completed),
                         detail = payload?.prompt,
+                        assistantOverlay = assistantOverlay,
                     )
                 }
             }
@@ -143,6 +144,7 @@ internal fun GeneratedImageMessageCard(
                     isError = true,
                     title = failedTitle,
                     detail = detail,
+                    assistantOverlay = assistantOverlay,
                 )
             }
         }
@@ -165,7 +167,11 @@ private fun GeneratingPlaceholderCard(
     val pulse = requireNotNull(rememberDrawPhasePulse(active = true, minAlpha = 0.36f, maxAlpha = 0.85f, periodMs = 2_400))
 
     val aspectRatio = remember(payload?.aspectRatio) { parsePlaceholderRatio(payload?.aspectRatio) }
-    val surfaceBg = MiuixTheme.colorScheme.surfaceContainerHigh
+    val surfaceBg = if (assistantOverlay) {
+        MiuixTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
+    }
     val accent = MiuixTheme.colorScheme.primary
     val titleColor = MiuixTheme.colorScheme.onSurface
     val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -269,12 +275,18 @@ private fun GeneratedImagesGalleryCard(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val previewer = LocalChatImagePreviewer.current.takeUnless { assistantOverlay }
-    val imageBounds = remember(messageId) { mutableStateMapOf<Int, Rect>() }
+    // 普通 HashMap 只在点击瞬间或飞行绘制时读取，列表滚动更新坐标不触发重组。
+    val imageBounds = remember(messageId) { HashMap<Int, Rect>() }
+    val imageBitmaps = remember(messageId) { HashMap<Int, ImageBitmap>() }
     val imagePaths = remember(payload.images) { payload.images.map { it.filePath } }
     var promptExpanded by rememberSaveable(messageId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
-    val surfaceBg = MiuixTheme.colorScheme.surfaceContainerHigh
+    val surfaceBg = if (assistantOverlay) {
+        MiuixTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
+    }
     val titleColor = MiuixTheme.colorScheme.onSurface
     val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val borderColor = MiuixTheme.colorScheme.outline.copy(alpha = 0.14f)
@@ -286,6 +298,7 @@ private fun GeneratedImagesGalleryCard(
             initialIndex = idx,
             groupKey = messageId,
             sourceBoundsProvider = { page -> imageBounds[page] },
+            placeholderBitmapProvider = { page -> imageBitmaps[page] },
             sourceCornerRadius = 16.dp,
             onEditImage = onEditImage?.let { editCb ->
                 { path -> editCb(toAttachableUri(path)) }
@@ -317,6 +330,7 @@ private fun GeneratedImagesGalleryCard(
                     .fillMaxWidth()
                     .aspectRatio(ratio),
                 onBoundsChanged = { rect -> imageBounds[0] = rect },
+                onBitmapReady = { bmp -> imageBitmaps[0] = bmp },
                 onClick = { openPreviewAt(0) },
             )
         } else {
@@ -340,6 +354,7 @@ private fun GeneratedImagesGalleryCard(
                                     .weight(1f)
                                     .aspectRatio(1f),
                                 onBoundsChanged = { rect -> imageBounds[globalIdx] = rect },
+                                onBitmapReady = { bmp -> imageBitmaps[globalIdx] = bmp },
                                 onClick = { openPreviewAt(globalIdx) },
                             )
                         }
@@ -506,9 +521,13 @@ private fun GeneratedImageTile(
     borderColor: Color,
     modifier: Modifier = Modifier,
     onBoundsChanged: (Rect) -> Unit,
+    onBitmapReady: (ImageBitmap) -> Unit,
     onClick: () -> Unit,
 ) {
     val bitmap = rememberChatImageBitmap(source = filePath, maxDimensionPx = 1600)
+    if (bitmap != null) {
+        onBitmapReady(bitmap)
+    }
     val fileMissing = remember(filePath, bitmap) { bitmap == null && !File(filePath.removePrefix("file://")).isFile }
 
     Box(
@@ -564,7 +583,7 @@ private fun GeneratedImageTile(
 }
 
 @Composable
-private fun ImageCardChipButton(
+internal fun ImageCardChipButton(
     icon: VariableSymbol,
     label: String,
     surfaceBg: Color,
@@ -601,12 +620,15 @@ private fun GeneratedImageStatusNotice(
     isError: Boolean,
     title: String,
     detail: String?,
+    assistantOverlay: Boolean,
 ) {
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val bg = if (isError) {
         StatusError.copy(alpha = if (dark) 0.16f else 0.09f)
-    } else {
+    } else if (assistantOverlay) {
         MiuixTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
     }
     val tint = if (isError) StatusError else MiuixTheme.colorScheme.primary
     val titleColor = MiuixTheme.colorScheme.onSurface
@@ -649,7 +671,7 @@ private fun GeneratedImageStatusNotice(
     }
 }
 
-private fun toAttachableUri(path: String): String =
+internal fun toAttachableUri(path: String): String =
     if (path.startsWith("data:", ignoreCase = true) || path.startsWith("file://", ignoreCase = true) || path.startsWith("content://", ignoreCase = true)) {
         path
     } else {

@@ -99,7 +99,8 @@ internal fun AgentWorkProcess(
 ) {
     val running = messages.any { message ->
         (message is ThinkingMessageUi && message.isStreaming) ||
-            (message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running)
+            (message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running) ||
+            (message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry && message.running)
     }
     val steps = remember(messages) { messages.toWorkSteps() }
     // null 表示自动模式；用户点过之后只认手动选择。
@@ -158,6 +159,9 @@ private fun AgentWorkHeader(
     val runningTool = messages.lastOrNull { message ->
         message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running
     } as? ToolActivityMessageUi
+    val activeRetry = messages.lastOrNull { message ->
+        message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry && message.running
+    } as? SystemNoticeMessageUi
     val summary = remember(messages) { messages.workSummary() }
     val text = when {
         runningTool != null -> {
@@ -185,6 +189,7 @@ private fun AgentWorkHeader(
                 summary.toolCount,
             ) + " · " + actionLabel
         }
+        activeRetry != null -> rememberModelRetryStatusText(activeRetry)
         working -> stringResource(R.string.work_analyzing)
         else -> workSummaryText(summary)
     }
@@ -202,6 +207,7 @@ private fun AgentWorkHeader(
         Box(modifier = Modifier.width(WorkGutterWidth), contentAlignment = Alignment.Center) {
             val headerIcon = when {
                 runningTool != null -> iconForTool(runningTool.toolName)
+                activeRetry != null -> MiuixIcons.Symbol.Refresh
                 working -> MiuixIcons.Symbol.MemoryFunction
                 else -> MiuixIcons.Symbol.MultiSelect
             }
@@ -241,9 +247,6 @@ private fun workSummaryText(summary: AgentWorkSummary): String {
         }
         if (summary.failedCount > 0) {
             add(pluralStringResource(R.plurals.work_summary_failed, summary.failedCount, summary.failedCount))
-        }
-        if (summary.retryCount > 0) {
-            add(pluralStringResource(R.plurals.work_summary_retry, summary.retryCount, summary.retryCount))
         }
     }
     return parts.joinToString(" · ").ifEmpty { stringResource(R.string.work_completed) }
@@ -310,25 +313,14 @@ private fun AgentWorkStepNode(
                 )
             }
 
-            // 模型重试：异常路径，用失败态徽标；只展示一行文案，细节在 detail 里。
-            is SystemNoticeMessageUi -> WorkTimelineNode(
-                icon = MiuixIcons.Symbol.Refresh,
-                tone = WorkNodeTone.Failed,
-                isLast = isLast,
-            ) {
-                val retryText = message.detail?.takeIf(String::isNotBlank)
-                    ?: stringResource(R.string.system_notice_model_retry)
-                Text(
-                    text = retryText,
-                    style = MiuixTheme.textStyles.body2.copy(fontSize = 13.5.sp),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = WorkRowHeight)
-                        .padding(vertical = 4.dp),
-                )
+            is SystemNoticeMessageUi -> if (message.code == SystemNoticeCode.ModelRetry) {
+                WorkTimelineNode(
+                    icon = MiuixIcons.Symbol.Refresh,
+                    tone = if (message.running) WorkNodeTone.Running else WorkNodeTone.Done,
+                    isLast = isLast,
+                ) {
+                    ModelRetryInlineRow(message = message)
+                }
             }
 
             else -> Unit

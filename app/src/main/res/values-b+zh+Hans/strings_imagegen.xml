@@ -141,8 +141,9 @@
     <string name="imagegen_gallery_empty_title">还没有生成的图片</string>
     <string name="imagegen_gallery_empty_summary">开启 AI 生图后，在聊天里让 Eta 画图即可自动保存到这里</string>
     <plurals name="imagegen_gallery_header_summary">
-        <item quantity="other">共 %1$d 张 · 占用 %2$s（点击大图可保存或分享）</item>
+        <item quantity="other">%1$d 张 · %2$s</item>
     </plurals>
+    <string name="imagegen_disabled_footer">开启后，可在对话中让 Eta 生成和编辑图片。</string>
     <string name="imagegen_generated_image_desc">AI 生成的图片</string>
     <string name="imagegen_gallery_delete_image_desc">删除图片</string>
     <string name="imagegen_gallery_no_prompt">未记录提示词</string>
@@ -167,6 +168,12 @@
     <string name="imagegen_card_edit_loaded_hint">已载入输入框，可直接描述修改要求</string>
     <string name="imagegen_card_prompt_label">提示词</string>
     <string name="imagegen_card_image_missing">本地图片已被清理</string>
+    <string name="tool_image_card_desc">工具返回的图片</string>
+    <string name="tool_image_card_badge_tall">长图</string>
+    <string name="tool_image_card_badge_wide">宽图</string>
+    <string name="tool_image_card_action_attach">引用</string>
+    <string name="tool_image_card_attach_viewer_label">引用追问</string>
+    <string name="tool_image_card_attach_loaded_hint">已添加到输入框，可直接追问或编辑</string>
 
     <!-- Repository & storage errors -->
     <string name="imagegen_error_credentials_unavailable">AI 生图凭据暂时不可用，请重新填写并保存</string>

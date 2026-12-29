@@ -78,10 +78,11 @@ internal object AgentPromptBuilder {
         "read_personal_item",
         "summarize_bills",
         "memory_get",
+        "mind_read",
     )
 
     private val TERMINAL_AND_FILE_TOOL_NAMES =
-        AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + "read_image"
+        AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + setOf("read_image", "show_image")
 
     private val WEB_AND_BROWSER_TOOL_NAMES = setOf("web_search", "fetch_url", "browser_use")
 
@@ -315,7 +316,7 @@ internal object AgentPromptBuilder {
         appendLine("<terminal_and_files>")
         appendLine("- 双环境分工：android（默认）仅用于宿主系统命令（pm/am/cmd/dumpsys/settings/getprop/wm/logcat）；代码开发、Git、Python/Node、jq/rg/curl/sqlite3、依赖安装、编译、APK 分析（当前 apktool 不支持回编译）或操作 /workspace、/root 等 Linux 路径，终端与文件工具均显式传 environment=\"linux\"（ready=false 时提示用户在设置中安装，勿退回 android）。")
         appendLine("- 共享目录：Linux 的 /workspace、/workspace/mounts/<name>、/storage/emulated/0 与 Android 对应目录为 bind mount 同一文件夹，两端互通，禁止重复复制搬运。")
-        appendLine("- 工具分工：文件读写编辑与搜索优先用文件工具而非 Shell 拼命令；单次命令用 terminal，回复后继续运行用 terminal_job，跨任务服务用 terminal_daemon，查看本地图片用 read_image。")
+        appendLine("- 工具分工：文件读写编辑与搜索优先用文件工具而非 Shell 拼命令；单次命令用 terminal，回复后继续运行用 terminal_job，跨任务服务用 terminal_daemon，查看本地图片（仅模型可见）用 read_image，将本地图片展示到对话界面用 show_image。")
         appendLine("- Root：${rootInstructions(rootAvailable)}")
         if (executionContext != null) {
             appendLine()
@@ -372,8 +373,9 @@ internal object AgentPromptBuilder {
             appendLine("只保存跨对话仍有价值的稳定事实、偏好、关系和持续项目；不要保存密钥、验证码、凭据或一次性请求。")
             if (writable) {
                 appendLine("<memory_core> 仅包含核心摘要，<memory_headings> 列出全部章节标题；当话题涉及相关章节或需要了解用户详细背景、近期经历与偏好时，主动调用 memory_get 检索或按行读取；当用户要求记住、纠正长期偏好，或确认了跨对话复用的环境与项目事实时，主动调用 memory_write，优先替换已有章节并去重。")
+                appendLine("同步维护主动跟进（FOCUS.md）、提醒偏好（RAPPORT.md）与探索笔记（briefs/）：延续近期事项或了解近况时可调用 mind_read 读取 focus 或 briefs；用户要求跟进/停止跟进某事或调整提醒风格时调用 mind_update 更新 focus 或 rapport；深度探索资料可调 mind_write_brief 保存；用户要求删掉不再提起某事时调用 mind_forget。")
             } else {
-                appendLine("这是用户的现实记忆，在角色会话中只读；按需调用 memory_get，禁止把虚构人设或剧情写入此文件。剧情记忆使用 character_memory_get/character_memory_write。")
+                appendLine("这是用户的现实记忆，在角色会话中只读；按需调用 memory_get 或 mind_read，禁止把虚构人设或剧情写入现实记忆与关注文档。剧情记忆使用 character_memory_get/character_memory_write。")
             }
             // 快照在会话内保持不变，以免记忆写入后系统提示变化导致历史缓存失效。
             appendLine("以下为本会话开始时的记忆快照；本会话已写入过记忆时，以最近一次 memory_write 或 memory_get 返回的 revision 与内容为准。")

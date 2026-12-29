@@ -82,13 +82,16 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
     "image_generation", "image_generation_call", "generate_image", "图像生成", "影像生成", "圖片生成", "Image generation" ->
         MiuixIcons.Symbol.Image
     "mcp_call", "MCP 工具", "MCP tool" -> MiuixIcons.Symbol.MoreConnections
-    "memory_get", "memory_write", "character_memory_get", "character_memory_write" ->
-        MiuixIcons.Symbol.MemoryFunction
+    "memory_get", "memory_write", "character_memory_get", "character_memory_write",
+    "mind_read", "mind_update",
+        -> MiuixIcons.Symbol.MemoryFunction
+    "mind_write_brief" -> MiuixIcons.Symbol.Document
+    "mind_forget" -> MiuixIcons.Symbol.Clear
     "release_gui" -> MiuixIcons.Symbol.MyDevice
     "present_to_user" -> MiuixIcons.Symbol.Forward
     "press_key" -> MiuixIcons.Symbol.Keyboard
     "open_system_panel" -> MiuixIcons.Symbol.SmallWindow
-    "read_image" -> MiuixIcons.Symbol.Image
+    "read_image", "show_image" -> MiuixIcons.Symbol.Image
     "skills_list", "skills_read", "skills_read_resource",
     "skills_list_curated", "skills_inspect_github", "skills_install_from_github",
         -> MiuixIcons.Symbol.Widget

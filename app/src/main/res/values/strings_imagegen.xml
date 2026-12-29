@@ -144,9 +144,10 @@
     <string name="imagegen_gallery_empty_title">No generated images yet</string>
     <string name="imagegen_gallery_empty_summary">Enable AI image generation and ask Eta to draw in chat to automatically save images here.</string>
     <plurals name="imagegen_gallery_header_summary">
-        <item quantity="one">%1$d image · %2$s used (tap to view, save, or share)</item>
-        <item quantity="other">%1$d images · %2$s used (tap to view, save, or share)</item>
+        <item quantity="one">%1$d image · %2$s</item>
+        <item quantity="other">%1$d images · %2$s</item>
     </plurals>
+    <string name="imagegen_disabled_footer">When enabled, Eta can generate and edit images right in chat.</string>
     <string name="imagegen_generated_image_desc">AI-generated image</string>
     <string name="imagegen_gallery_delete_image_desc">Delete image</string>
     <string name="imagegen_gallery_no_prompt">No prompt recorded</string>
@@ -171,6 +172,12 @@
     <string name="imagegen_card_edit_loaded_hint">Attached to input. Describe the changes you want.</string>
     <string name="imagegen_card_prompt_label">Prompt</string>
     <string name="imagegen_card_image_missing">Local image was cleared</string>
+    <string name="tool_image_card_desc">Image returned by tool</string>
+    <string name="tool_image_card_badge_tall">Long</string>
+    <string name="tool_image_card_badge_wide">Wide</string>
+    <string name="tool_image_card_action_attach">Attach</string>
+    <string name="tool_image_card_attach_viewer_label">Attach to chat</string>
+    <string name="tool_image_card_attach_loaded_hint">Attached to input for follow-up or editing</string>
 
     <!-- Repository & storage errors -->
     <string name="imagegen_error_credentials_unavailable">AI image generation credentials are temporarily unavailable. Please re-enter and save.</string>
