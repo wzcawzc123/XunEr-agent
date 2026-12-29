@@ -444,18 +444,18 @@ internal fun ContextUsageStatsPopoverPopup(
             "stats popup show=$show backdrop=${overlayBackdrop != null} anchor=${anchor != null} anchorContent=${anchorContent != null}",
         )
     }
-    // 切会话重建整个输入区后，TopLayer 条目里缓存的 content lambda 不再跟随 show 更新
-    // （fork.21 日志：showPopover=true、外层已重组，但 content 从未以 show=true 重组）。
-    // 把 show 等参数改成 rememberUpdatedState 的状态：content 组合里读 .value，show 一变化
-    // 就靠状态订阅触发自身重组，不依赖父级把新 lambda 写回 entry，也不重建 entry（保留变形动画）。
-    val currentShow by rememberUpdatedState(show)
-    val currentGap by rememberUpdatedState(gap)
-    val currentMaxHeight by rememberUpdatedState(maxHeight)
-    val currentOnDismissRequest by rememberUpdatedState(onDismissRequest)
-    val currentOnMeasured by rememberUpdatedState(onMeasured)
-    val currentAnchorContent by rememberUpdatedState(anchorContent)
-    val currentBody by rememberUpdatedState(body)
     if (anchor != null && anchorContent != null && overlayBackdrop != null) {
+        // 切会话重建整个输入区后，TopLayer 条目里缓存的 content lambda 不再跟随 show 更新
+        // （fork.21 日志：showPopover=true、外层已重组，但 content 从未以 show=true 重组）。
+        // 把 show 等参数改成 rememberUpdatedState 的状态：content 组合里读 .value，show 一变化
+        // 就靠状态订阅触发自身重组，不依赖父级把新 lambda 写回 entry，也不重建 entry（保留变形动画）。
+        val currentShow by rememberUpdatedState(show)
+        val currentGap by rememberUpdatedState(gap)
+        val currentMaxHeight by rememberUpdatedState(maxHeight)
+        val currentOnDismissRequest by rememberUpdatedState(onDismissRequest)
+        val currentOnMeasured by rememberUpdatedState(onMeasured)
+        val currentAnchorContent = rememberUpdatedState(anchorContent)
+        val currentBody by rememberUpdatedState(body)
         TopLayer {
             LaunchedEffect(currentShow) {
                 Log.i("EtaPopup", "stats TopLayer composed show=$currentShow gap=$currentGap maxHeight=$currentMaxHeight")
@@ -481,7 +481,7 @@ internal fun ContextUsageStatsPopoverPopup(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 onMeasured = currentOnMeasured,
-                anchorContent = currentAnchorContent,
+                anchorContent = currentAnchorContent.value,
                 content = currentBody,
             )
         }
