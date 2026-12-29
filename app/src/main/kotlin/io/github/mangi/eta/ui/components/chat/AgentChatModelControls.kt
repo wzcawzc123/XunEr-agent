@@ -67,7 +67,7 @@ internal fun AgentContextUsageButton(
     var showPopover by remember { mutableStateOf(false) }
     var buttonTopPx by remember { mutableFloatStateOf(0f) }
     var buttonBottomPx by remember { mutableFloatStateOf(0f) }
-    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
+    val (measuredPopupHeightPx, onPopupMeasured) = rememberMeasuredPopupHeight()
     val popupAnchor = rememberGlassPopupAnchor()
     val popupLayout = rememberInputBarPopupLayout(
         inputContainerTopPx = inputContainerTopPx,
@@ -120,7 +120,7 @@ internal fun AgentContextUsageButton(
             anchorContent = indicatorContent,
             gap = popupLayout.gap,
             maxHeight = popupLayout.maxHeight,
-            onMeasured = { measuredPopupHeightPx = it.height },
+            onMeasured = onPopupMeasured,
         )
     }
 }

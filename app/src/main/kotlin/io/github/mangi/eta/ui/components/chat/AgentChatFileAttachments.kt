@@ -44,10 +44,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import kotlinx.coroutines.launch
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
@@ -197,6 +200,23 @@ internal fun rememberInputBarPopupLayout(
     }
 }
 
+/**
+ * miuix 的 `GlassPopupSurface` 在测量阶段同步回调 `onMeasured`；在该回调里直接写 Compose 状态会让
+ * 本轮测量失效并被反复重测（超长会话重载时布局抖动会把这条反馈环持续点燃，表现为点圆环后弹层不出现）。
+ * 这里只修正写入时机：实测高度延后到下一帧（测量阶段之外）再写入状态，gap 公式与上游保持一致。
+ */
+@Composable
+internal fun rememberMeasuredPopupHeight(): Pair<Float, (Size) -> Unit> {
+    var height by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val onMeasured: (Size) -> Unit = { size ->
+        if (height != size.height) {
+            scope.launch { height = size.height }
+        }
+    }
+    return height to onMeasured
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AgentAttachmentPickerButton(
@@ -217,7 +237,7 @@ internal fun AgentAttachmentPickerButton(
     val pathInputState = remember { TextFieldState() }
     var buttonTopPx by remember { mutableFloatStateOf(0f) }
     var buttonBottomPx by remember { mutableFloatStateOf(0f) }
-    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
+    val (measuredPopupHeightPx, onPopupMeasured) = rememberMeasuredPopupHeight()
     val popupAnchor = rememberGlassPopupAnchor()
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(),
@@ -327,7 +347,7 @@ internal fun AgentAttachmentPickerButton(
                 backdrop = overlayBackdrop,
                 gap = popupLayout.gap,
                 sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
-                onMeasured = { measuredPopupHeightPx = it.height },
+                onMeasured = onPopupMeasured,
                 anchorContent = {
                     Icon(
                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),

@@ -388,7 +388,12 @@ internal fun AgentChatInputBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { coordinates ->
-                    inputContainerTopPx = coordinates.boundsInWindow().top
+                    // 会话切换的转场期间 boundsInWindow() 可能瞬时为 0/错值；
+                    // 只接受合理值，避免布局稳定后不再回调而把错误值固化下来。
+                    val top = coordinates.boundsInWindow().top
+                    if (top > 0f && top != inputContainerTopPx) {
+                        inputContainerTopPx = top
+                    }
                 },
         ) {
             Column(
@@ -732,7 +737,7 @@ private fun ThinkingEffortChip(
     var showPopup by remember { mutableStateOf(false) }
     var chipTopPx by remember { mutableFloatStateOf(0f) }
     var chipBottomPx by remember { mutableFloatStateOf(0f) }
-    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
+    val (measuredPopupHeightPx, onPopupMeasured) = rememberMeasuredPopupHeight()
     val active = effort != ReasoningEffort.OFF
     val interactive = enabled && options.size > 1
     val binaryToggleTarget = remember(options, effort) {
@@ -871,7 +876,7 @@ private fun ThinkingEffortChip(
                     backdrop = overlayBackdrop,
                     gap = popupLayout.gap,
                     sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
-                    onMeasured = { measuredPopupHeightPx = it.height },
+                    onMeasured = onPopupMeasured,
                     anchorContent = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
