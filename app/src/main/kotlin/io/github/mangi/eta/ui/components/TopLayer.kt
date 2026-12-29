@@ -50,15 +50,10 @@ internal fun TopLayer(content: @Composable BoxScope.() -> Unit) {
         return
     }
     val entry = remember { TopLayerEntry() }
-    SideEffect {
-        val changed = entry.content !== content
-        entry.content = content
-    }
+    SideEffect { entry.content = content }
     DisposableEffect(layer, entry) {
         layer.entries += entry
-        onDispose {
-            layer.entries -= entry
-        }
+        onDispose { layer.entries -= entry }
     }
 }
 
