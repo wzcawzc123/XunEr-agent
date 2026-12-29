@@ -512,9 +512,6 @@
   <plurals name="work_summary_failed">
     <item quantity="other">%d 個失敗</item>
   </plurals>
-  <plurals name="work_summary_retry">
-    <item quantity="other">重試 %d 次</item>
-  </plurals>
   <string name="work_collapse">收合工作過程</string>
   <string name="work_expand">展開工作過程</string>
   <string name="work_retry_countdown">%1$s，%2$d 秒後重試 (%3$d/%4$d)</string>

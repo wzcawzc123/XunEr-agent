@@ -114,8 +114,8 @@ class AgentWorkStepsTest {
     }
 
     @Test
-    fun retryNoticesStayIndividualAndAreCounted() {
-        // 重试通知并入工作过程后仍是独立节点（不与工具分组合并），且摘要如实计数。
+    fun retryNoticesStayIndividualNodes() {
+        // 重试通知并入工作过程后仍是独立节点（不与工具分组合并）。
         val messages = listOf(
             tool("t1", "read_file"),
             SystemNoticeMessageUi(id = "retry-1", code = SystemNoticeCode.ModelRetry, detail = "第 1 次"),
@@ -123,7 +123,6 @@ class AgentWorkStepsTest {
         )
 
         assertEquals(listOf("t1", "retry-1", "retry-2"), messages.toWorkSteps().map { it.key })
-        assertEquals(2, messages.workSummary().retryCount)
     }
 
     private fun tool(
