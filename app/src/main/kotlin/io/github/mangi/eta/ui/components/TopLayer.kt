@@ -53,7 +53,11 @@ internal fun TopLayer(content: @Composable BoxScope.() -> Unit) {
     SideEffect { entry.content = content }
     DisposableEffect(layer, entry) {
         layer.entries += entry
-        onDispose { layer.entries -= entry }
+        android.util.Log.i("EtaPopup", "TopLayer add entry total=${layer.entries.size}")
+        onDispose {
+            layer.entries -= entry
+            android.util.Log.i("EtaPopup", "TopLayer remove entry total=${layer.entries.size}")
+        }
     }
 }
 

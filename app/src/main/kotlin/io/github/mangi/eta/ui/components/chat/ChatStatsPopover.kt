@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -442,6 +443,13 @@ internal fun ContextUsageStatsPopoverPopup(
     }
     if (anchor != null && anchorContent != null && overlayBackdrop != null) {
         TopLayer {
+            LaunchedEffect(show) {
+                Log.i("EtaPopup", "stats TopLayer composed show=$show gap=$gap maxHeight=$maxHeight")
+            }
+            DisposableEffect(Unit) {
+                Log.i("EtaPopup", "stats TopLayer enter")
+                onDispose { Log.i("EtaPopup", "stats TopLayer exit") }
+            }
             GlassTransformPopup(
                 show = show,
                 onDismissRequest = onDismissRequest,
