@@ -1,6 +1,5 @@
 package io.github.mangi.eta.ui.components.chat
 
-import android.util.Log
 
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -212,7 +211,6 @@ internal fun rememberMeasuredPopupHeight(): Pair<Float, (Size) -> Unit> {
     var height by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     val onMeasured: (Size) -> Unit = { size ->
-        Log.i("EtaPopup", "onMeasured ${size.width}x${size.height}")
         if (height != size.height) {
             scope.launch { height = size.height }
         }

@@ -1,6 +1,5 @@
 package io.github.mangi.eta.ui.components.chat
 
-import android.util.Log
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,10 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -438,12 +433,6 @@ internal fun ContextUsageStatsPopoverPopup(
         }
     }
     val overlayBackdrop = currentGlassOverlayBackdrop()
-    LaunchedEffect(show, overlayBackdrop != null) {
-        Log.i(
-            "EtaPopup",
-            "stats popup show=$show backdrop=${overlayBackdrop != null} anchor=${anchor != null} anchorContent=${anchorContent != null}",
-        )
-    }
     if (anchor != null && anchorContent != null && overlayBackdrop != null) {
         // 切会话重建整个输入区后，TopLayer 条目里缓存的 content lambda 不再跟随 show 更新
         // （fork.21 日志：showPopover=true、外层已重组，但 content 从未以 show=true 重组）。
@@ -457,16 +446,6 @@ internal fun ContextUsageStatsPopoverPopup(
         val currentAnchorContent = rememberUpdatedState(anchorContent)
         val currentBody by rememberUpdatedState(body)
         TopLayer {
-            LaunchedEffect(currentShow) {
-                Log.i("EtaPopup", "stats TopLayer composed show=$currentShow gap=$currentGap maxHeight=$currentMaxHeight")
-            }
-            DisposableEffect(Unit) {
-                Log.i("EtaPopup", "stats TopLayer enter")
-                onDispose { Log.i("EtaPopup", "stats TopLayer exit") }
-            }
-            SideEffect {
-                Log.i("EtaPopup", "stats content sideEffect show=$currentShow")
-            }
             GlassTransformPopup(
                 show = currentShow,
                 onDismissRequest = currentOnDismissRequest,
