@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -442,31 +444,37 @@ internal fun ContextUsageStatsPopoverPopup(
         )
     }
     if (anchor != null && anchorContent != null && overlayBackdrop != null) {
-        TopLayer {
-            LaunchedEffect(show) {
-                Log.i("EtaPopup", "stats TopLayer composed show=$show gap=$gap maxHeight=$maxHeight")
+        // 切会话后这份 content 的 entry 不再跟随 show 更新（fork.22 实验：按 show 重建 entry）。
+        key(show) {
+            TopLayer {
+                LaunchedEffect(show) {
+                    Log.i("EtaPopup", "stats TopLayer composed show=$show gap=$gap maxHeight=$maxHeight")
+                }
+                DisposableEffect(Unit) {
+                    Log.i("EtaPopup", "stats TopLayer enter")
+                    onDispose { Log.i("EtaPopup", "stats TopLayer exit") }
+                }
+                SideEffect {
+                    Log.i("EtaPopup", "stats content sideEffect show=$show")
+                }
+                GlassTransformPopup(
+                    show = show,
+                    onDismissRequest = onDismissRequest,
+                    anchor = anchor,
+                    backdrop = overlayBackdrop,
+                    gap = gap,
+                    sizing = GlassPopupSizing(
+                        minWidth = 256.dp,
+                        maxWidth = 328.dp,
+                        maxHeight = maxHeight,
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    onMeasured = onMeasured,
+                    anchorContent = anchorContent,
+                    content = body,
+                )
             }
-            DisposableEffect(Unit) {
-                Log.i("EtaPopup", "stats TopLayer enter")
-                onDispose { Log.i("EtaPopup", "stats TopLayer exit") }
-            }
-            GlassTransformPopup(
-                show = show,
-                onDismissRequest = onDismissRequest,
-                anchor = anchor,
-                backdrop = overlayBackdrop,
-                gap = gap,
-                sizing = GlassPopupSizing(
-                    minWidth = 256.dp,
-                    maxWidth = 328.dp,
-                    maxHeight = maxHeight,
-                ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                onMeasured = onMeasured,
-                anchorContent = anchorContent,
-                content = body,
-            )
         }
     } else if (show) {
         ChatStatsPopoverPopup(onDismissRequest = onDismissRequest, content = body)

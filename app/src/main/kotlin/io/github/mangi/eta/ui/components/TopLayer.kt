@@ -50,7 +50,18 @@ internal fun TopLayer(content: @Composable BoxScope.() -> Unit) {
         return
     }
     val entry = remember { TopLayerEntry() }
-    SideEffect { entry.content = content }
+    android.util.Log.i(
+        "EtaPopup",
+        "TopLayer call content=${System.identityHashCode(content)} entry=${System.identityHashCode(entry)} entries=${layer.entries.size}",
+    )
+    SideEffect {
+        val changed = entry.content !== content
+        android.util.Log.i(
+            "EtaPopup",
+            "TopLayer sideEffect changed=$changed content=${System.identityHashCode(content)} entries=${layer.entries.size}",
+        )
+        entry.content = content
+    }
     DisposableEffect(layer, entry) {
         layer.entries += entry
         android.util.Log.i("EtaPopup", "TopLayer add entry total=${layer.entries.size}")
