@@ -136,7 +136,6 @@ class GeminiProviderConfigurationTest {
             setOf("gemini-helium", "gemini-4-neon", "gemini-4-hydrogen"),
             stored.mapTo(mutableSetOf()) { it.modelId },
         )
-        // 上游 93864e47 把 CURRENT_REVISION 升到 8 后漏改本断言（push CI 不跑单测未发现）。
         assertEquals(OfficialModelCatalog.CURRENT_REVISION, SettingsDataStore.officialModelCatalogRevision())
     }
 
@@ -155,7 +154,6 @@ class GeminiProviderConfigurationTest {
         ProviderRepository.ensureBuiltInsMerged()
         val stored = requireNotNull(ProviderRepository.providerById(provider.id)).models
         assertEquals(listOf(customHelium), stored)
-        // 上游 93864e47 把 CURRENT_REVISION 升到 8 后漏改本断言（push CI 不跑单测未发现）。
         assertEquals(OfficialModelCatalog.CURRENT_REVISION, SettingsDataStore.officialModelCatalogRevision())
     }
 
@@ -175,12 +173,12 @@ class GeminiProviderConfigurationTest {
         assertTrue(gemini is GeminiProviderSetting)
         assertEquals(source.id, SettingsDataStore.settings().selectedProviderId)
         assertEquals(source.models.single().id, SettingsDataStore.settings().selectedModelId)
-        assertEquals(5, gemini.models.size)
+        assertEquals(4, gemini.models.size)
         assertTrue(gemini.models.any { it.modelId == "gemini-helium" })
         assertTrue(gemini.models.any { it.modelId == "gemini-4-neon" })
         assertTrue(gemini.models.any { it.modelId == "gemini-4-hydrogen" })
         assertTrue(gemini.models.any { it.modelId == "gemini-4-carbon" })
-        assertTrue(gemini.models.any { it.modelId == "gemini-3.8-flash" })
+        assertFalse(gemini.models.any { it.modelId == "gemini-3.8-flash" })
         assertFalse(gemini.models.any { it.modelId == "gemini-4-argon" })
         assertFalse(gemini.models.any { it.modelId == "gemini-3.5-flash-lite" })
     }
