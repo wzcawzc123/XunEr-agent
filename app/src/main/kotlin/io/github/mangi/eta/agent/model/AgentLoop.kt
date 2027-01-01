@@ -419,13 +419,7 @@ internal class AgentLoop(
                     val fallbackText = assistantMessage.textContent.trim().takeIf { it.isNotBlank() && it != "null" }
                         ?: "已达到单次执行预算（$forcedWrapUpReason），请结合已完成的工具步骤或通过 resume 继续推进。"
                     val mergedSources = CitationFormatter.merge(retainedTurnSources + fetchedWebSources, searchedWebSources)
-                    onEvent(
-                        AgentEvent.RunFinished(
-                            round = round,
-                            contentChars = fallbackText.length,
-                            finalContent = fallbackText,
-                        ),
-                    )
+                    onEvent(AgentEvent.RunFinished(round = round, contentChars = fallbackText.length))
                     return Result(
                         content = fallbackText,
                         reasoningContent = reasoningSnapshot(),
@@ -540,13 +534,7 @@ internal class AgentLoop(
             publishTranscript()
             if (purpose.allowsTools) context.compact(final = true)
             val allSources = CitationFormatter.merge(retainedTurnSources + fetchedWebSources, searchedWebSources)
-            onEvent(
-                AgentEvent.RunFinished(
-                    round = round,
-                    contentChars = content.length,
-                    finalContent = content,
-                ),
-            )
+            onEvent(AgentEvent.RunFinished(round = round, contentChars = content.length))
             return Result(
                 content = content,
                 reasoningContent = reasoningSnapshot(),

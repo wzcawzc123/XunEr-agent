@@ -850,13 +850,7 @@ internal object AgentRuntimeWire {
     }
 
     /** 将 [AgentEvent] 打包为可跨进程传递的 [Bundle]。 */
-    /**
-     * 将 [AgentEvent] 打包为可跨进程传递的 [Bundle]。
-     *
-     * [payloadDirectory] 非空时，正文类大字段改走文件描述符通道（[AgentWireText]）。
-     * 这不是优化而是必需：流式 delta 与 block_end 正文都可能远超 Binder 单次事务上限，
-     * 超限时 send 抛 TransactionTooLargeException，整条事件丢失，UI 侧正文永久缺一段。
-     */
+    /** 将 [AgentEvent] 打包为可跨进程传递的 [Bundle]；大文本经 [AgentWireText] 走文件通道避免 Binder 事务超限。 */
     fun eventToBundle(event: AgentEvent, payloadDirectory: File? = null): Bundle = Bundle().apply {
         when (event) {
             is AgentEvent.GuiControlChanged -> {
@@ -1057,9 +1051,6 @@ internal object AgentRuntimeWire {
                 putString(KEY_TYPE, "run_finished")
                 putInt("round", event.round)
                 putInt("content_chars", event.contentChars)
-                event.finalContent?.let {
-                    AgentWireText.put(this, "final_content", it, payloadDirectory)
-                }
             }
 
             is AgentEvent.RunFailed -> {
@@ -1217,7 +1208,6 @@ internal object AgentRuntimeWire {
         "run_finished" -> AgentEvent.RunFinished(
             round = bundle.getInt("round"),
             contentChars = bundle.getInt("content_chars"),
-            finalContent = AgentWireText.read(bundle, "final_content"),
         )
 
         "run_failed" -> AgentEvent.RunFailed(
