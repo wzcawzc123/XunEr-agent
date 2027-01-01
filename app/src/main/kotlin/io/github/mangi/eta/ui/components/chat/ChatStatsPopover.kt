@@ -1,6 +1,5 @@
 package io.github.mangi.eta.ui.components.chat
 
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -434,34 +432,23 @@ internal fun ContextUsageStatsPopoverPopup(
     }
     val overlayBackdrop = currentGlassOverlayBackdrop()
     if (anchor != null && anchorContent != null && overlayBackdrop != null) {
-        // 切会话重建整个输入区后，TopLayer 条目里缓存的 content lambda 不再跟随 show 更新
-        // （fork.21 日志：showPopover=true、外层已重组，但 content 从未以 show=true 重组）。
-        // 把 show 等参数改成 rememberUpdatedState 的状态：content 组合里读 .value，show 一变化
-        // 就靠状态订阅触发自身重组，不依赖父级把新 lambda 写回 entry，也不重建 entry（保留变形动画）。
-        val currentShow by rememberUpdatedState(show)
-        val currentGap by rememberUpdatedState(gap)
-        val currentMaxHeight by rememberUpdatedState(maxHeight)
-        val currentOnDismissRequest by rememberUpdatedState(onDismissRequest)
-        val currentOnMeasured by rememberUpdatedState(onMeasured)
-        val currentAnchorContent = rememberUpdatedState(anchorContent)
-        val currentBody by rememberUpdatedState(body)
         TopLayer {
             GlassTransformPopup(
-                show = currentShow,
-                onDismissRequest = currentOnDismissRequest,
+                show = show,
+                onDismissRequest = onDismissRequest,
                 anchor = anchor,
                 backdrop = overlayBackdrop,
-                gap = currentGap,
+                gap = gap,
                 sizing = GlassPopupSizing(
                     minWidth = 256.dp,
                     maxWidth = 328.dp,
-                    maxHeight = currentMaxHeight,
+                    maxHeight = maxHeight,
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                onMeasured = currentOnMeasured,
-                anchorContent = currentAnchorContent.value,
-                content = currentBody,
+                onMeasured = onMeasured,
+                anchorContent = anchorContent,
+                content = body,
             )
         }
     } else if (show) {
